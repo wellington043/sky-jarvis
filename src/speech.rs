@@ -7,7 +7,7 @@ use std::{
     io::Read,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -104,6 +104,7 @@ fn output<T: SizedSample + FromSample<f32>>(
     queue: Queue,
     rate: u32,
     gain: f32,
+    failed: Arc<AtomicBool>,
 ) -> Result<cpal::Stream> {
     let ratio = rate as f64 / cfg.sample_rate.0 as f64;
     let channels = cfg.channels as usize;
@@ -123,7 +124,7 @@ fn output<T: SizedSample + FromSample<f32>>(
                 }
             }
         },
-        |_| {},
+        move |_| failed.store(true, Ordering::Release),
         None,
     )?)
 }
@@ -132,6 +133,10 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
     if !current() {
         return Ok(());
     }
+    ensure!(
+        prefs.volume > 0,
+        "O volume do Sky Jarvis está em zero. Aumente em Voz e leitura."
+    );
     let (samples, rate, source) = if prefs.online {
         (vec![], 24000, Some(crate::fish::synthesize(text)?))
     } else {
@@ -147,10 +152,33 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
     let config = dev.default_output_config()?;
     let queue: Queue = Arc::new(Mutex::new(samples.into()));
     let gain = prefs.volume as f32 / 100.;
+    let failed = Arc::new(AtomicBool::new(false));
+    let healthy = || !failed.load(Ordering::Acquire);
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => output::<f32>(&dev, &config.into(), queue.clone(), rate, gain)?,
-        cpal::SampleFormat::I16 => output::<i16>(&dev, &config.into(), queue.clone(), rate, gain)?,
-        cpal::SampleFormat::U16 => output::<u16>(&dev, &config.into(), queue.clone(), rate, gain)?,
+        cpal::SampleFormat::F32 => output::<f32>(
+            &dev,
+            &config.into(),
+            queue.clone(),
+            rate,
+            gain,
+            failed.clone(),
+        )?,
+        cpal::SampleFormat::I16 => output::<i16>(
+            &dev,
+            &config.into(),
+            queue.clone(),
+            rate,
+            gain,
+            failed.clone(),
+        )?,
+        cpal::SampleFormat::U16 => output::<u16>(
+            &dev,
+            &config.into(),
+            queue.clone(),
+            rate,
+            gain,
+            failed.clone(),
+        )?,
         _ => bail!("A saída de som não aceita esse formato."),
     };
     stream.play()?;
@@ -159,6 +187,7 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
         let mut offset = 0;
         let mut total = 0;
         while current() {
+            ensure!(healthy(), "O Windows interrompeu a saída de áudio.");
             let n = input.read(&mut buf[offset..])?;
             if n == 0 {
                 break;
@@ -176,9 +205,14 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
             offset = end % 2;
             buf[0] = buf[end - 1];
         }
+        ensure!(
+            !current() || total >= 2,
+            "A Fish Audio devolveu áudio vazio."
+        );
     }
     let timeout = Instant::now() + Duration::from_secs(130);
     while current() && !queue.lock().unwrap().is_empty() {
+        ensure!(healthy(), "O Windows interrompeu a saída de áudio.");
         ensure!(Instant::now() < timeout, "A saída de áudio não respondeu.");
         std::thread::sleep(Duration::from_millis(20));
     }

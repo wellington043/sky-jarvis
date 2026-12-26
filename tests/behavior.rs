@@ -194,3 +194,31 @@ fn one_matching_template_is_not_enough() {
     let sig = signature(&clip).unwrap();
     assert!(!similar(&sig, std::slice::from_ref(&sig)));
 }
+
+#[test]
+fn reader_explains_skips_and_allows_normal_answers_after_opt_in() {
+    use sky_jarvis::commands::{Skip, reading};
+    assert_eq!(
+        reading("O trabalho terminou.", false).unwrap(),
+        "O trabalho terminou."
+    );
+    assert_eq!(
+        reading("O trabalho terminou.", true),
+        Err(Skip::MissingPrefix)
+    );
+    assert_eq!(
+        reading("Voz： O trabalho terminou.", true).unwrap(),
+        "O trabalho terminou."
+    );
+    assert_eq!(reading("  \n•  ", false), Err(Skip::Empty));
+    for sample in [
+        "Voz: minha senha",
+        "chave da API aqui",
+        "Código de verificação 12345",
+        "e-mail exemplo@example.org",
+        "Token do serviço",
+        "CPF 000.000.000-00",
+    ] {
+        assert_eq!(reading(sample, false), Err(Skip::Sensitive));
+    }
+}

@@ -65,7 +65,9 @@ O perfil guarda características espectrais e compara sequências acústicas com
 
 A voz padrão usa o sintetizador do Windows com preferência por português do Brasil. Selecione uma voz instalada, ajuste o ritmo e o volume e clique em **Ouvir exemplo**.
 
-A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Por padrão, peça ao Skydive que comece as respostas para leitura com `Voz:`. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
+A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Com **Exigir o prefixo “Voz:”** marcado, só as respostas que começam com `Voz:` são encaminhadas para síntese. Desmarque essa opção para ler respostas comuns. Com Fish Audio, essa escolha permite enviar ao provedor o texto das respostas que passam pelo filtro local. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
+
+A leitura funciona durante a escuta ativa. Confira o indicador na barra lateral se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
 
 ### Fish Audio (opcional)
 

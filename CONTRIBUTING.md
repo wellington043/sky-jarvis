@@ -18,6 +18,12 @@ cargo run --release --locked --example prepare
 cargo run --release --locked --example offline
 ```
 
+O teste abaixo renderiza uma frase neutra em memória e usa o OCR do Windows para confirmar a diferença entre leitura comum e leitura com prefixo. Requer o recurso de reconhecimento de texto do Windows e a fonte Segoe UI.
+
+```powershell
+cargo test --release --locked --lib reader::tests::offline_ocr -- --ignored
+```
+
 ## Organização do código
 
 | Arquivo | Responsabilidade |

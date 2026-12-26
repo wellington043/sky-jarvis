@@ -25,6 +25,7 @@ pub enum Mode {
     Train,
 }
 pub enum Event {
+    Reading(reader::State),
     Access(skydive::Access),
     AccessResult(Result<&'static str, String>),
     Ready,
@@ -150,6 +151,7 @@ impl Default for Engine {
                 if let Err(e) = result
                     && state.voice.load(SeqCst) == job.ticket
                 {
+                    let _ = events.send((0, Event::Reading(reader::State::Failure)));
                     let _ = events.send((0, Event::Error(e.to_string())));
                 }
                 state.playing.store(false, SeqCst);
@@ -327,9 +329,11 @@ fn listen(
                     config.marked,
                     || worker.active(),
                     |text| worker.say(text, &config),
+                    |state| worker.send(Event::Reading(state)),
                 )
             });
             if let Err(e) = result {
+                worker.send(Event::Reading(reader::State::Failure));
                 worker.send(Event::Error(format!("Leitura indisponível. {e}")));
             }
         });

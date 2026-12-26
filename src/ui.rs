@@ -1,5 +1,6 @@
 use crate::paint::*;
 use eframe::egui::*;
+use sky_jarvis::reader::State as Reading;
 use sky_jarvis::{
     commands::Command,
     engine::{Engine, Event, Mode},
@@ -29,6 +30,8 @@ const PAGES: [(&str, &str, Icon); 4] = [
 
 pub struct App {
     engine: Engine,
+    reading: Reading,
+    reading_updated: Instant,
     permission: crate::permission::Permission,
     fish: crate::fish_form::Form,
     settings: Settings,
@@ -66,6 +69,8 @@ impl App {
         };
         Self {
             engine: Engine::default(),
+            reading: Reading::default(),
+            reading_updated: Instant::now(),
             permission: crate::permission::Permission::new(),
             fish: crate::fish_form::Form::new(),
             settings,
@@ -92,6 +97,18 @@ impl App {
     fn events(&mut self) {
         while let Some(e) = self.engine.poll() {
             match e {
+                Event::Reading(state) => {
+                    if !matches!(state, Reading::WaitingWindow | Reading::WaitingText)
+                        || !matches!(
+                            self.reading,
+                            Reading::Sensitive | Reading::MissingPrefix | Reading::Sent
+                        )
+                        || self.reading_updated.elapsed() > Duration::from_secs(10)
+                    {
+                        self.reading = state;
+                        self.reading_updated = Instant::now();
+                    }
+                }
                 Event::Access(level) => self.permission.state = level,
                 Event::AccessResult(result) => {
                     self.permission.busy = false;
@@ -199,6 +216,7 @@ impl App {
             return;
         }
         self.confirm = false;
+        self.reading = Reading::default();
         self.mode = Some(mode);
         self.ready = false;
         self.message("Preparando o Parakeet v3 e o microfone…", false);
@@ -246,6 +264,37 @@ impl App {
             let color = if chosen { ACCENT } else { MUTED };
             icon(ui.painter(), pos2(43., y + 22.), *glyph, 21., color);
             title(ui, 66., y + 22., label, 16., color);
+        }
+        if self.settings.read {
+            let (label, hint, col) = if self.mode != Some(Mode::Live) || !self.ready {
+                ("Leitura pausada", "Inicie a escuta", MUTED)
+            } else if self.engine.playing() {
+                ("Voz em atividade", "Gerando ou lendo", GREEN)
+            } else {
+                let state = if matches!(
+                    self.reading,
+                    Reading::Sent | Reading::Sensitive | Reading::MissingPrefix
+                ) && self.reading_updated.elapsed() > Duration::from_secs(14)
+                {
+                    Reading::WaitingText
+                } else {
+                    self.reading
+                };
+                match state {
+                    Reading::WaitingWindow => ("Leitura ativa", "Aguardando janela", GREEN),
+                    Reading::WaitingText => ("Leitura ativa", "Aguardando texto", GREEN),
+                    Reading::MissingPrefix => ("Sem leitura", "Faltou o prefixo Voz:", RED),
+                    Reading::Sensitive => ("Fala bloqueada", "Dados sensíveis", RED),
+                    Reading::Recognized => ("Texto detectado", "Conferindo resposta", ACCENT),
+                    Reading::Sent => ("Texto processado", "Enviado à voz", GREEN),
+                    Reading::Failure => ("Leitura falhou", "Veja o aviso abaixo", RED),
+                }
+            };
+            let top = height - 236.;
+            ui.painter().rect_filled(r(16., top, 190., 83.), 12, BG);
+            icon(ui.painter(), pos2(39., top + 27.), Icon::Sound, 18., col);
+            title(ui, 56., top + 27., label, 15., col);
+            txt(ui, 31., top + 56., hint, 14., MUTED);
         }
         let p = ui.painter();
         line(ui, 24., height - 131., SIDEBAR - 48.);
@@ -746,7 +795,7 @@ impl App {
             r(a, 518. + extra * 0.36, w - 56., 32.),
             Checkbox::new(
                 &mut prefs.marked,
-                "Ler apenas respostas iniciadas por “Voz:”",
+                "Exigir o prefixo “Voz:” e ignorar respostas comuns",
             ),
         );
         txt(

@@ -89,34 +89,65 @@ pub fn classify(text: &str, name: &str) -> Command {
     Command::Other
 }
 
-pub fn speakable(input: &str, marked: bool) -> Option<String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    Empty,
+    MissingPrefix,
+    Sensitive,
+}
+
+pub fn reading(input: &str, marked: bool) -> Result<String, Skip> {
     let mut text = input.trim();
+    let mut prefix = false;
     if let Some((_, rest)) = text
-        .split_once(':')
+        .split_once([':', '：'])
         .filter(|(head, _)| matches!(clean(head).as_str(), "voz" | "v0z"))
     {
         text = rest.trim();
-    } else if marked {
-        return None;
+        prefix = true;
     }
     let key = clean(text);
-    if key.is_empty()
-        || [
-            "senha",
-            "chave de api",
-            "token",
-            "codigo de acesso",
-            "codigo de verificacao",
-            "cpf",
-        ]
-        .iter()
-        .any(|word| key.contains(word))
+    if key.is_empty() {
+        return Err(Skip::Empty);
+    }
+    if marked && !prefix {
+        return Err(Skip::MissingPrefix);
+    }
+    if [
+        "senha",
+        "password",
+        "chave de api",
+        "chave da api",
+        "api key",
+        "token",
+        "codigo de acesso",
+        "codigo de verificacao",
+        "cpf",
+        "cartao de credito",
+        "chave privada",
+        "bearer ",
+    ]
+    .iter()
+    .any(|word| key.contains(word))
         || text.chars().filter(char::is_ascii_digit).count() >= 11
+        || text.split_whitespace().any(|word| {
+            word.contains('@')
+                || word.starts_with("sk-")
+                || word.starts_with("ghp_")
+                || word.starts_with("github_pat_")
+                || (word.len() >= 28
+                    && word
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '=')))
+        })
     {
-        return None;
+        return Err(Skip::Sensitive);
     }
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(line.chars().take(460).collect())
+    Ok(line.chars().take(460).collect())
+}
+pub fn speakable(input: &str, marked: bool) -> Option<String> {
+    reading(input, marked).ok()
 }
 
 /// Never read the same prefix twice when an answer grows on screen.
