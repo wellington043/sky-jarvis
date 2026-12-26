@@ -1,15 +1,14 @@
+use crate::glass::{Surface, pane};
 use eframe::egui::*;
-use std::f32::consts::TAU;
-pub const INK: Color32 = Color32::from_rgb(27, 32, 55);
-pub const MUTED: Color32 = Color32::from_rgb(99, 107, 135);
-pub const ACCENT: Color32 = Color32::from_rgb(93, 70, 210);
-pub const PALE: Color32 = Color32::from_rgb(240, 237, 255);
-pub const BG: Color32 = Color32::from_rgb(246, 247, 252);
-pub const LINE: Color32 = Color32::from_rgb(227, 230, 241);
-pub const GREEN: Color32 = Color32::from_rgb(19, 145, 109);
+pub const INK: Color32 = Color32::from_rgb(247, 251, 255);
+pub const MUTED: Color32 = Color32::from_rgb(194, 210, 234);
+pub const ACCENT: Color32 = Color32::from_rgb(153, 223, 255);
+pub const PALE: Color32 = Color32::from_rgba_premultiplied(24, 24, 24, 24);
+pub const BG: Color32 = Color32::from_rgb(9, 18, 38);
+pub const LINE: Color32 = Color32::from_rgba_premultiplied(35, 35, 35, 35);
+pub const GREEN: Color32 = Color32::from_rgb(110, 248, 201);
 pub const WHITE: Color32 = Color32::WHITE;
-pub const TINT: Color32 = Color32::from_rgb(202, 205, 241);
-pub const RED: Color32 = Color32::from_rgb(179, 51, 74);
+pub const RED: Color32 = Color32::from_rgb(255, 160, 166);
 
 pub fn app_icon() -> IconData {
     let mut rgba = vec![];
@@ -26,9 +25,9 @@ pub fn app_icon() -> IconData {
                 [255; 4]
             } else {
                 [
-                    115 - y as u8 / 2,
-                    86 - y as u8 / 3,
-                    225,
+                    46 + y as u8,
+                    184 - y as u8 * 2,
+                    246,
                     if inner { 255 } else { 0 },
                 ]
             });
@@ -61,14 +60,28 @@ pub fn theme(ctx: &Context) {
     }
     ctx.set_fonts(fonts);
     let mut style = Style {
-        visuals: Visuals::light(),
+        visuals: Visuals::dark(),
         ..Default::default()
     };
     style.visuals.override_text_color = Some(INK);
-    style.visuals.selection.bg_fill = ACCENT;
+    style.visuals.selection.bg_fill = Color32::from_rgb(40, 104, 172);
+    style.visuals.window_corner_radius = CornerRadius::same(20);
+    style.visuals.window_fill = Color32::from_rgb(20, 36, 64);
+    style.visuals.window_stroke = Stroke::new(1_f32, Color32::from_white_alpha(80));
+    style.visuals.faint_bg_color = PALE;
+    style.visuals.text_cursor.stroke.color = ACCENT;
+    style.visuals.weak_text_alpha = 0.78;
+    style.spacing.window_margin = Margin::same(20);
+    style.visuals.widgets.inactive.corner_radius = CornerRadius::same(14);
+    style.visuals.widgets.hovered.corner_radius = CornerRadius::same(14);
+    style.visuals.widgets.active.corner_radius = CornerRadius::same(14);
+    style.visuals.widgets.open.corner_radius = CornerRadius::same(14);
+    style.visuals.widgets.open.weak_bg_fill = PALE;
+    style.visuals.widgets.active.weak_bg_fill = PALE;
+    style.visuals.widgets.inactive.fg_stroke.color = MUTED;
     style.visuals.selection.stroke.color = WHITE;
     style.visuals.widgets.inactive.bg_fill = BG;
-    style.visuals.widgets.inactive.weak_bg_fill = BG;
+    style.visuals.widgets.inactive.weak_bg_fill = Color32::from_black_alpha(60);
     style.visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, LINE);
     style.visuals.widgets.hovered.weak_bg_fill = PALE;
     style.visuals.widgets.hovered.bg_stroke.color = ACCENT;
@@ -103,20 +116,9 @@ pub fn title(ui: &Ui, x: f32, y: f32, t: impl ToString, size: f32, color: Color3
     ui.painter()
         .text(pos2(x, y), Align2::LEFT_CENTER, t, strong(size), color);
 }
+
 pub fn card(ui: &Ui, rect: Rect) {
-    let p = ui.painter();
-    p.rect_filled(
-        rect.translate(vec2(0., 2.)),
-        16,
-        Color32::from_black_alpha(4),
-    );
-    p.rect(
-        rect,
-        16,
-        WHITE,
-        Stroke::new(1_f32, LINE),
-        StrokeKind::Inside,
-    );
+    pane(ui, rect, 26., Surface::Frost, 0.);
 }
 pub fn line(ui: &Ui, x: f32, y: f32, w: f32) {
     ui.painter().hline(x..=x + w, y, Stroke::new(1_f32, LINE));
@@ -133,7 +135,9 @@ pub enum Icon {
     Play,
     Pause,
     Mute,
-    Arrow,
+    Chevron,
+    Reset,
+    Delete,
     Info,
     Check,
     Download,
@@ -203,7 +207,44 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
             seg(12., 19., 12., 22.);
             seg(8., 22., 16., 22.);
         }
-        Icon::Sound | Icon::Mute => {
+        Icon::Mute => {
+            path(&[
+                (9., 5.),
+                (9., 4.),
+                (10., 2.5),
+                (12., 2.),
+                (14., 2.5),
+                (15., 4.),
+                (15., 10.),
+            ]);
+            path(&[(9., 9.), (9., 12.), (10., 14.), (12., 15.), (14., 14.)]);
+            path(&[
+                (5., 10.),
+                (5., 13.),
+                (6., 15.),
+                (8., 17.),
+                (11., 18.),
+                (13., 18.),
+                (16., 17.),
+            ]);
+            seg(19., 10., 19., 13.);
+            seg(12., 18., 12., 22.);
+            seg(8., 22., 16., 22.);
+            seg(2., 2., 22., 22.);
+        }
+        Icon::Chevron => path(&[(9., 5.), (16., 12.), (9., 19.)]),
+        Icon::Reset => {
+            path(&[(3., 4.), (3., 10.), (9., 10.)]);
+            arc(8.5, -2.85, 2.58);
+        }
+        Icon::Delete => {
+            seg(3., 6., 21., 6.);
+            seg(9., 3., 15., 3.);
+            path(&[(5., 6.), (6., 21.), (18., 21.), (19., 6.)]);
+            seg(10., 10., 10., 17.);
+            seg(14., 10., 14., 17.);
+        }
+        Icon::Sound => {
             path(&[
                 (12., 4.),
                 (6.5, 9.),
@@ -213,13 +254,8 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
                 (12., 20.),
                 (12., 4.),
             ]);
-            if matches!(which, Icon::Mute) {
-                seg(16., 9., 22., 15.);
-                seg(16., 15., 22., 9.)
-            } else {
-                arc(5., -0.8, 0.8);
-                arc(9., -0.8, 0.8);
-            }
+            arc(5., -0.8, 0.8);
+            arc(9., -0.8, 0.8);
         }
         Icon::Sliders => {
             for (x, y) in [(8., 5.), (16., 12.), (9., 19.)] {
@@ -262,10 +298,6 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
                 );
             }
         }
-        Icon::Arrow => {
-            seg(3., 12., 20., 12.);
-            path(&[(14., 5.), (21., 12.), (14., 19.)]);
-        }
         Icon::Download => {
             seg(12., 2., 12., 15.);
             path(&[(6., 10.), (12., 16.), (18., 10.)]);
@@ -278,111 +310,439 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
         }
     }
 }
-pub fn button(ui: &mut Ui, rect: Rect, label: &str, glyph: Icon, bg: Color32, fg: Color32) -> bool {
-    let response = ui
-        .interact(
-            rect,
-            ui.id().with((label, rect.min.y.to_bits())),
-            Sense::click(),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-    let p = ui.painter();
-    let fill = if response.hovered() {
-        bg.gamma_multiply(0.94)
-    } else {
-        bg
-    };
-    p.rect_filled(rect, 10, fill);
+
+pub fn focus_ring(ui: &Ui, rect: Rect, radius: f32, response: &Response) {
     if response.has_focus() {
-        p.rect_stroke(
+        ui.painter().rect_stroke(
             rect.expand(2.),
-            11,
+            (radius + 2.) as u8,
             Stroke::new(2_f32, ACCENT),
             StrokeKind::Outside,
         );
     }
+}
+pub fn button(ui: &mut Ui, rect: Rect, label: &str, glyph: Icon, bg: Color32, fg: Color32) -> bool {
+    let id = ui.id().with(("button", label));
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    let p = ui.painter();
+    let hot = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hover"), response.hovered(), 0.16);
+    let down = ui.ctx().animate_bool_with_time(
+        id.with("pressed"),
+        response.is_pointer_button_down_on(),
+        0.08,
+    );
+    let rect = rect.expand(hot * 1.55 - down * 2.9);
+    let primary = bg == ACCENT;
+    let fg = if primary { BG } else { fg };
+    let surface = if matches!(glyph, Icon::Mute | Icon::Shield) && !primary {
+        Surface::Bar
+    } else if primary {
+        Surface::Bright
+    } else if bg == BG {
+        Surface::Field
+    } else {
+        Surface::Button
+    };
+    pane(ui, rect, rect.height() / 2., surface, hot);
+    focus_ring(ui, rect, rect.height() / 2., &response);
     let galley = p.layout_no_wrap(label.to_string(), strong(15.), fg);
     let left = rect.center().x - (galley.size().x + 26.) / 2.;
-    icon(p, pos2(left + 9., rect.center().y), glyph, 18., fg);
+    let trailing = matches!(glyph, Icon::Chevron);
+    let symbol = if trailing {
+        left + galley.size().x + 16.
+    } else {
+        left + 9.
+    };
+    icon(p, pos2(symbol, rect.center().y), glyph, 18., fg);
     p.galley(
-        pos2(left + 26., rect.center().y - galley.size().y / 2.),
+        pos2(
+            if trailing { left } else { left + 26. },
+            rect.center().y - galley.size().y / 2.,
+        ),
         galley,
         fg,
     );
     response.clicked()
 }
 
-pub fn hero(ui: &Ui, rect: Rect, level: f32, live: bool) {
-    let p = ui.painter();
-    let mut mesh = Mesh::default();
-    let nx = 52;
-    let ny = 160;
-    for iy in 0..=ny {
-        for ix in 0..=nx {
-            let x = ix as f32 / nx as f32;
-            let y = iy as f32 / ny as f32;
-            let t = (1. - ((x - 0.79) * 2.5).powi(2) - ((y - 0.54) * 1.14).powi(2))
-                .max(0.)
-                .powi(2);
-            let shade = Color32::from_rgb(
-                (27. + 12. * x + 33. * t) as u8,
-                (30. + 4. * x + 19. * t) as u8,
-                (67. + 28. * x + 73. * t) as u8,
-            );
-            let dy = (18. - (y * rect.height()).min((1. - y) * rect.height())).max(0.);
-            let inset = 18. - (324. - dy * dy).sqrt();
-            mesh.colored_vertex(
-                pos2(
-                    rect.left() + inset + x * (rect.width() - inset * 2.),
-                    rect.top() + y * rect.height(),
-                ),
-                shade,
-            );
-            if ix > 0 && iy > 0 {
-                let i = iy * (nx + 1) + ix;
-                mesh.add_triangle(i - nx - 2, i - nx - 1, i);
-                mesh.add_triangle(i - nx - 2, i, i - 1);
+pub fn tabs(ui: &mut Ui, id: &str, rect: Rect, items: &[(&str, Icon)], selected: &mut usize) {
+    let uid = ui.id().with(id);
+    let w = (rect.width() - 10.) / items.len() as f32;
+    let slot = |index: f32| {
+        r(
+            rect.left() + 5. + w * index,
+            rect.top() + 5.,
+            w,
+            rect.height() - 10.,
+        )
+    };
+    let mut actions = Vec::new();
+    let mut drag = None;
+    let mut focus = None;
+    for (i, (label, _)) in items.iter().enumerate() {
+        let response = ui
+            .interact(slot(i as f32), uid.with(i), Sense::click_and_drag())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, *selected == i, label)
+        });
+        if response.clicked() {
+            *selected = i;
+        }
+        if response.has_focus() {
+            let dir = ui.input(|input| {
+                input.key_pressed(Key::ArrowRight) as isize
+                    - input.key_pressed(Key::ArrowLeft) as isize
+            });
+            if dir != 0 {
+                *selected = (*selected as isize + dir).rem_euclid(items.len() as isize) as usize;
+                focus = Some(uid.with(*selected));
             }
         }
+        if (response.dragged() || response.drag_stopped())
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let value = ((pos.x - slot(0.).center().x) / w).clamp(0., items.len() as f32 - 1.);
+            if response.drag_stopped() {
+                *selected = value.round() as usize;
+            } else {
+                drag = Some(value);
+            }
+        }
+        actions.push(response);
     }
-    p.add(Shape::mesh(mesh));
-    let t = if live {
-        ui.input(|i| i.time as f32) * 2.
+    if let Some(target) = focus {
+        ui.memory_mut(|m| m.request_focus(target));
+    }
+    pane(
+        ui,
+        rect,
+        rect.height() / 2.,
+        if id == "nav" {
+            Surface::Bar
+        } else {
+            Surface::Field
+        },
+        0.,
+    );
+    let pos = ui.ctx().animate_value_with_time(
+        uid.with("lens"),
+        drag.unwrap_or(*selected as f32),
+        if drag.is_some() { 0.025 } else { 0.19 },
+    );
+    let lens = slot(pos).expand2(vec2(4. * (pos - *selected as f32).abs().min(1.), 0.));
+    pane(ui, lens, lens.height() / 2., Surface::Lens, 0.35);
+    let p = ui.painter();
+    for (i, ((label, glyph), response)) in items.iter().zip(actions).enumerate() {
+        let bounds = slot(i as f32);
+        focus_ring(ui, bounds, bounds.height() / 2., &response);
+        let lit = (pos - i as f32).abs() < 0.52;
+        let col = if lit || response.hovered() {
+            WHITE
+        } else {
+            MUTED
+        };
+        let galley = p.layout_no_wrap(label.to_string(), strong(if lit { 15.5 } else { 15. }), col);
+        let left = bounds.center().x - (galley.size().x + 26.) * 0.5;
+        icon(p, pos2(left + 9., bounds.center().y), *glyph, 18., col);
+        p.galley(
+            pos2(left + 26., bounds.center().y - galley.size().y / 2.),
+            galley,
+            col,
+        );
+    }
+}
+
+pub fn toggle(ui: &mut Ui, rect: Rect, label: &str, value: &mut bool) {
+    let id = ui.id().with(("toggle", label));
+    let mut response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response
+        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
+    txt(ui, rect.left(), rect.center().y, label, 15.5, INK);
+    let t = ui.ctx().animate_bool_with_time(id, *value, 0.19);
+    let track = Rect::from_center_size(pos2(rect.right() - 24., rect.center().y), vec2(48., 28.));
+    let p = ui.painter();
+    p.rect_filled(track, 14, Color32::from_white_alpha(45));
+    p.rect_filled(
+        track,
+        14,
+        Color32::from_rgba_unmultiplied(42, 179, 164, (t * 255.) as u8),
+    );
+    let lift = 4. * t * (1. - t) + if response.hovered() { 0.45 } else { 0. };
+    let handle = Rect::from_center_size(
+        track.center() + vec2(20. * t - 10., 0.),
+        vec2(22. + lift * 7., 22. + lift * 3.),
+    );
+    pane(
+        ui,
+        handle,
+        14.,
+        if lift > 0.55 {
+            Surface::Lens
+        } else {
+            Surface::Bright
+        },
+        lift,
+    );
+    focus_ring(ui, track, 14., &response);
+}
+pub fn slider<T: emath::Numeric>(
+    ui: &mut Ui,
+    rect: Rect,
+    label: &str,
+    value: &mut T,
+    limits: std::ops::RangeInclusive<T>,
+    step: f64,
+    suffix: &str,
+) {
+    let id = ui.id().with(("slider", label));
+    let (lo, hi) = (limits.start().to_f64(), limits.end().to_f64());
+    let field = r(rect.right() - 67., rect.top(), 67., rect.height());
+    let bounds = r(rect.left(), rect.top(), rect.width() - 80., rect.height());
+    let track = bounds.shrink2(vec2(13., 0.));
+    let mut resp = ui
+        .interact(bounds, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let mut v = value.to_f64();
+    if let Some(pos) = resp.interact_pointer_pos() {
+        v = lo + (hi - lo) * ((pos.x - track.left()) / track.width()) as f64;
+    }
+    if resp.has_focus() {
+        let count = ui.input(|i| {
+            i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64
+        });
+        v += count * step;
+    }
+    if v != value.to_f64() {
+        *value = T::from_f64(((v / step).round() * step).clamp(lo, hi));
+        resp.mark_changed();
+    }
+    resp.widget_info(|| WidgetInfo::slider(ui.is_enabled(), value.to_f64(), label));
+    let p = ui.painter();
+    let center = track.center();
+    let x = track.left() + track.width() * ((value.to_f64() - lo) / (hi - lo)) as f32;
+    p.rect_filled(
+        r(track.left(), center.y - 3., track.width(), 6.),
+        3,
+        Color32::from_white_alpha(59),
+    );
+    p.rect_filled(
+        r(track.left(), center.y - 3., x - track.left(), 6.),
+        3,
+        ACCENT,
+    );
+    let t =
+        ui.ctx()
+            .animate_bool_with_time(id.with("drag"), resp.dragged() || resp.hovered(), 0.13);
+    let thumb = Rect::from_center_size(pos2(x, center.y), vec2(29. + 12. * t, 22. + 5. * t));
+    pane(
+        ui,
+        thumb,
+        14.,
+        if t > 0.65 {
+            Surface::Lens
+        } else {
+            Surface::Bright
+        },
+        t,
+    );
+    focus_ring(ui, thumb, 14., &resp);
+    let decimals = if step >= 1. {
+        0
+    } else if step >= 0.01 {
+        2
+    } else {
+        3
+    };
+    ui.put(
+        field,
+        DragValue::new(value)
+            .speed(step)
+            .range(limits)
+            .fixed_decimals(decimals)
+            .suffix(suffix),
+    );
+}
+
+pub fn field(ui: &mut Ui, rect: Rect, edit: TextEdit<'_>) -> Response {
+    pane(ui, rect, 14., Surface::Field, 0.);
+    let response = ui.put(
+        rect,
+        edit.frame(false)
+            .margin(Margin::symmetric(13, 9))
+            .desired_width(rect.width() - 26.),
+    );
+    focus_ring(ui, rect, 14., &response);
+    response
+}
+pub fn orb(ui: &Ui, texture: TextureId, c: Pos2, diameter: f32, level: f32, live: bool) {
+    let p = ui.painter();
+    let time = if live {
+        ui.input(|i| i.time) as f32
     } else {
         0.
     };
-    let left = rect.left() + rect.width() * 0.52;
-    let width = rect.width() * 0.48;
-    let mid = rect.center().y;
-    for j in 0..25 {
-        let z = j as f32 / 24.;
-        let pts = (0..=140)
-            .map(|i| {
-                let u = i as f32 / 140.;
-                let amplitude = (u * TAU * 0.5).sin().powi(2) * (52. + level * 35.);
-                pos2(
-                    left + u * width,
-                    mid + amplitude
-                        * ((u * TAU * 1.58 + z * 3.3 + t).sin() * 0.9 + 0.6 * (z - 0.5)),
-                )
-            })
-            .collect();
-        p.add(Shape::line(
-            pts,
-            Stroke::new(1_f32, Color32::from_rgba_unmultiplied(157, 134, 255, 52)),
-        ));
+    let radius = diameter * 0.5 * (1. + level * 0.042);
+    let size = Vec2::splat(radius * 2.56);
+    let mut mesh = Mesh::with_texture(texture);
+    mesh.add_rect_with_uv(Rect::from_center_size(c, size), r(0., 0., 1., 1.), WHITE);
+    mesh.rotate(emath::Rot2::from_angle(0.23 * (time * 1.9).sin()), c);
+    p.add(Shape::mesh(mesh));
+    let k = radius / 80.;
+    for (i, base) in [3., 8., 14., 9., 22., 32., 15., 24., 17., 9., 5.]
+        .iter()
+        .enumerate()
+    {
+        let x = c.x + (i as f32 - 5.) * 7.3 * k;
+        let envelope = 0.5 + 0.5 * (time * 6.8 + i as f32 * 1.5).cos();
+        let h = k
+            * base
+            * (1.
+                + if live {
+                    0.14 * (envelope - 0.5) + level * envelope * 0.85
+                } else {
+                    0.
+                });
+        for (width, a) in [(14., 16), (8., 32), (4.3, 255)] {
+            p.rect_filled(
+                Rect::from_center_size(pos2(x, c.y), vec2(width * k, 2. * h + width * k)),
+                9,
+                Color32::from_white_alpha(a),
+            );
+        }
     }
-    for i in 0..=52 {
-        let u = i as f32 / 52.;
-        let x = left + width * (0.06 + 0.88 * u);
-        let envelope = (u * TAU * 0.5).sin().powf(1.45);
-        let h = 1.7
-            + envelope
-                * (7.
-                    + (16. + 48. * level) * (0.45 + 0.55 * (u * TAU * 4. + t).sin())
-                    + 32. * (u * TAU * 2.45 - t).cos().powi(6));
-        let color = Color32::from_rgb((179. - 72. * u) as u8, (146. + 89. * u) as u8, 255);
-        p.rect_filled(r(x - 1.65, mid - h, 3.3, 2. * h), 2, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Controls {
+        choice: usize,
+        enabled: bool,
+        volume: u16,
+        locked: bool,
+        ctx: Context,
+    }
+
+    impl Controls {
+        fn frame(&mut self, events: Vec<Event>) {
+            let _ = self.ctx.run(
+                RawInput {
+                    screen_rect: Some(r(0., 0., 600., 300.)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        if self.locked {
+                            ui.disable();
+                        }
+                        tabs(
+                            ui,
+                            "nav",
+                            r(10., 10., 550., 50.),
+                            &[
+                                ("Um", Icon::Home),
+                                ("Dois", Icon::Mic),
+                                ("Três", Icon::Sound),
+                                ("Quatro", Icon::Sliders),
+                            ],
+                            &mut self.choice,
+                        );
+                        toggle(ui, r(20., 85., 360., 36.), "Leitura", &mut self.enabled);
+                        slider(
+                            ui,
+                            r(20., 145., 360., 34.),
+                            "Volume",
+                            &mut self.volume,
+                            0..=100,
+                            1.,
+                            "%",
+                        );
+                    });
+                },
+            );
+        }
+
+        fn pointer(&mut self, pos: Pos2, pressed: bool) {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        fn click(&mut self, x: f32, y: f32) {
+            self.pointer(pos2(x, y), true);
+            self.pointer(pos2(x, y), false);
+        }
+    }
+    fn controls() -> Controls {
+        let mut c = Controls::default();
+        theme(&c.ctx);
+        c.frame(vec![]);
+        c
+    }
+    #[test]
+    fn tabs_follow_clicks_and_drag_release() {
+        let mut c = controls();
+        c.click(214., 34.);
+        assert_eq!(c.choice, 1);
+        c.pointer(pos2(212., 34.), true);
+        c.frame(vec![Event::PointerMoved(pos2(487., 34.))]);
+        c.pointer(pos2(487., 34.), false);
+        assert_eq!(c.choice, 3);
+    }
+    #[test]
+    fn switch_and_volume_follow_pointer_and_respect_lock() {
+        let mut c = controls();
+        c.click(47., 106.);
+        assert!(c.enabled);
+        c.click(160., 160.);
+        assert_eq!(c.volume, 50);
+        c.pointer(pos2(160., 160.), true);
+        c.frame(vec![Event::PointerMoved(pos2(490., 160.))]);
+        c.pointer(pos2(490., 160.), false);
+        assert_eq!(c.volume, 100);
+        c.locked = true;
+        c.frame(vec![]);
+        c.click(47., 106.);
+        c.click(37., 160.);
+        c.click(330., 31.);
+        assert!(c.enabled);
+        assert_eq!(c.volume, 100);
+        assert_eq!(c.choice, 0);
+    }
+    #[test]
+    fn keyboard_moves_one_tab_at_a_time() {
+        let mut c = controls();
+        let key = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        c.frame(vec![key(Key::Tab)]);
+        c.frame(vec![key(Key::ArrowRight)]);
+        assert_eq!(c.choice, 1);
+        c.frame(vec![key(Key::ArrowLeft)]);
+        assert_eq!(c.choice, 0);
     }
 }

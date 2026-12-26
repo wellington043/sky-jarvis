@@ -29,6 +29,7 @@ cargo test --release --locked --lib reader::tests::offline_ocr -- --ignored
 | Arquivo | Responsabilidade |
 | --- | --- |
 | `src/main.rs`, `src/ui.rs`, `src/paint.rs` | Janela, telas e elementos gráficos |
+| `src/glass.rs`, `src/sky.rs` | Superfícies de vidro, cenário procedural e esfera de voz |
 | `src/engine.rs` | Sessões de treino, teste e escuta, filas e cancelamento |
 | `src/audio.rs`, `src/model.rs` | Captura, segmentação, treino acústico, verificação SHA-256 e inferência |
 | `src/commands.rs` | Frases de ativação e parada, filtros para leitura |
@@ -50,6 +51,8 @@ $env:SKY_JARVIS_PAGE = "0"
 $env:EFRAME_SCREENSHOT_TO = "$PWD\painel.png"
 cargo run --release --locked --features screenshot
 ```
+
+Com o recurso `screenshot`, defina `SKY_JARVIS_SIZE` como `small` ou `large` para conferir os tamanhos 960 × 680 e 1440 × 960. O tamanho inicial é 1120 × 744. Se o Skydive exigir autorização, defina `SKY_JARVIS_DIALOG=1` para incluir o aviso explicativo na captura. Essa opção não solicita elevação. Remova essas variáveis ao terminar e use dados sintéticos para demonstrar o progresso do treino.
 
 ## Antes de enviar uma alteração
 

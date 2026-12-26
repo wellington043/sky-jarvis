@@ -45,45 +45,49 @@ impl Form {
         ui.data_mut(|data| data.remove::<text_edit::TextEditState>(Id::new("fish-api-key")));
         *self = Self::new();
     }
-    pub fn draw(&mut self, ui: &mut Ui, x: f32, w: f32) -> Option<Result<&'static str, String>> {
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        x: f32,
+        w: f32,
+        top: f32,
+    ) -> Option<Result<&'static str, String>> {
         let a = x + 28.;
         let col = (w - 74.) * 0.5;
         let right = a + col + 18.;
-        title(ui, a, 251., "Chave da API", 15., INK);
-        title(ui, right, 251., "ID da voz (opcional)", 15., INK);
+        title(ui, a, top + 251., "Chave da API", 15., INK);
+        title(ui, right, top + 251., "ID da voz (opcional)", 15., INK);
         let hint = match self.source {
             Source::Saved => "Chave salva · cole outra para trocar",
             Source::Environment => "Definida no ambiente",
             _ => "Cole sua chave da Fish Audio",
         };
-        let changed_key = ui
-            .put(
-                r(a, 268., col, 39.),
-                TextEdit::singleline(&mut self.key)
-                    .id(Id::new("fish-api-key"))
-                    .password(true)
-                    .hint_text(hint)
-                    .margin(Margin::symmetric(11, 8))
-                    .char_limit(2049),
-            )
-            .changed();
-        let changed_voice = ui
-            .put(
-                r(right, 268., col, 39.),
-                TextEdit::singleline(&mut self.voice)
-                    .id(Id::new("fish-voice-id"))
-                    .hint_text("Cole o ID para manter a mesma voz")
-                    .margin(Margin::symmetric(11, 8))
-                    .char_limit(129),
-            )
-            .changed();
+        let changed_key = field(
+            ui,
+            r(a, top + 268., col, 39.),
+            TextEdit::singleline(&mut self.key)
+                .id(Id::new("fish-api-key"))
+                .password(true)
+                .hint_text(hint)
+                .char_limit(2049),
+        )
+        .changed();
+        let changed_voice = field(
+            ui,
+            r(right, top + 268., col, 39.),
+            TextEdit::singleline(&mut self.voice)
+                .id(Id::new("fish-voice-id"))
+                .hint_text("Cole o ID para manter a mesma voz")
+                .char_limit(129),
+        )
+        .changed();
         if changed_key || changed_voice {
             self.confirming = false;
         }
         let saved = matches!(self.source, Source::Saved | Source::Unreadable);
         if button(
             ui,
-            r(a, 321., 119., 38.),
+            r(a, top + 321., 119., 38.),
             "Salvar",
             Icon::Check,
             ACCENT,
@@ -105,7 +109,7 @@ impl Form {
         if self.dirty() {
             if button(
                 ui,
-                r(a + 129., 321., 135., 38.),
+                r(a + 129., top + 321., 135., 38.),
                 "Descartar",
                 Icon::Stop,
                 BG,
@@ -117,13 +121,13 @@ impl Form {
         } else if saved
             && button(
                 ui,
-                r(a + 129., 321., 174., 38.),
+                r(a + 129., top + 321., 174., 38.),
                 if self.confirming {
                     "Confirmar remoção"
                 } else {
                     "Remover chave"
                 },
-                Icon::Stop,
+                Icon::Delete,
                 BG,
                 RED,
             )
@@ -154,22 +158,22 @@ impl Form {
         };
         icon(
             ui.painter(),
-            pos2(right + 10., 340.),
+            pos2(right + 10., top + 330.),
             Icon::Shield,
             19.,
             color,
         );
-        txt(ui, right + 26., 340., status, 14., color);
+        txt(ui, right + 26., top + 330., status, 14., color);
         txt(
             ui,
-            a,
-            392.,
+            right + 26.,
+            top + 353.,
             if self.voice.trim().is_empty() {
                 "Sem o ID, a voz pode variar."
             } else {
                 "O ID define a voz das respostas."
             },
-            15.,
+            14.,
             MUTED,
         );
         None
@@ -214,7 +218,7 @@ mod tests {
                 },
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        if let Some(res) = form.draw(ui, 0., 780.) {
+                        if let Some(res) = form.draw(ui, 0., 780., 0.) {
                             res.unwrap();
                         }
                     });

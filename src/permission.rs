@@ -18,7 +18,8 @@ impl Permission {
         Self {
             state: Bridge::default().status(),
             busy: false,
-            explain: false,
+            explain: cfg!(feature = "screenshot")
+                && std::env::var_os("SKY_JARVIS_DIALOG").is_some(),
             request_once: std::env::args_os().any(|arg| arg == "--request-skydive-access"),
             checked: Instant::now(),
         }
@@ -40,85 +41,158 @@ impl Permission {
         self.busy = true;
         engine.authorize();
     }
-    pub fn header(&mut self, ui: &mut Ui, engine: &Engine, x: f32, w: f32) -> bool {
-        let ctl = r(x + w - 195., 37., 195., 42.);
+    pub fn header(&mut self, ui: &mut Ui, engine: &Engine, ctl: Rect) {
         if self.busy {
-            txt(ui, x, 89., "Aguarde a confirmação do Windows.", 16., MUTED);
-            title(
+            txt(
                 ui,
-                ctl.left() + 19.,
-                57.,
+                ctl.left() + 14.,
+                ctl.center().y,
                 "Verificando acesso…",
                 15.,
                 ACCENT,
             );
-            return true;
+            return;
         }
-        match self.state {
-            Access::Required => {
-                txt(
-                    ui,
-                    x,
-                    89.,
-                    "O Windows exige autorização para controlar o Skydive.",
-                    16.,
-                    MUTED,
-                );
-                if button(ui, ctl, "Autorizar acesso", Icon::Shield, ACCENT, WHITE) {
-                    self.explain = true;
-                }
-            }
-            Access::Authorized => {
-                txt(
-                    ui,
-                    x,
-                    89.,
-                    "Controle do Skydive autorizado até fechar o painel.",
-                    16.,
-                    GREEN,
-                );
-                if button(ui, ctl, "Encerrar acesso", Icon::Shield, PALE, ACCENT) {
+        let (label, info, fg) = match self.state {
+            Access::Required => (
+                "Autorizar acesso",
+                "O Windows exige autorização para controlar o Skydive.",
+                INK,
+            ),
+            Access::Authorized => (
+                "Encerrar acesso",
+                "Controle autorizado até fechar o painel.",
+                GREEN,
+            ),
+            Access::Unknown => (
+                "Verificar acesso",
+                "Não foi possível verificar o acesso à janela.",
+                MUTED,
+            ),
+            Access::Closed => (
+                "Skydive fechado",
+                "Abra o Skydive para usar os comandos de voz.",
+                MUTED,
+            ),
+            Access::Ready => (
+                "Skydive pronto",
+                "O Skydive está no mesmo nível de permissão.",
+                GREEN,
+            ),
+        };
+        if matches!(self.state, Access::Closed | Access::Ready) {
+            let text = ui.painter().layout_no_wrap(label.into(), strong(15.), fg);
+            let pos = pos2(
+                ctl.right() - text.size().x,
+                ctl.center().y - text.size().y / 2.,
+            );
+            ui.painter().galley(pos, text, fg);
+            ui.painter()
+                .circle_filled(pos2(pos.x - 14., ctl.center().y), 4., fg);
+        } else if button(ui, ctl, label, Icon::Shield, PALE, fg) {
+            match self.state {
+                Access::Required => self.explain = true,
+                Access::Authorized => {
                     self.busy = true;
                     engine.disconnect();
                 }
+                Access::Unknown => engine.inspect_access(),
+                _ => {}
             }
-            Access::Unknown => {
-                txt(
-                    ui,
-                    x,
-                    89.,
-                    "Não foi possível verificar o acesso à janela do Skydive.",
-                    16.,
-                    MUTED,
-                );
-                if button(ui, ctl, "Verificar acesso", Icon::Shield, PALE, ACCENT) {
-                    engine.inspect_access();
-                }
-            }
-            _ => return false,
         }
-        true
+        ui.interact(ctl, Id::new("permission-info"), Sense::hover())
+            .on_hover_text(info);
     }
     pub fn dialog(&mut self, ctx: &Context, engine: &Engine) {
         if !self.explain || self.state != Access::Required {
             return;
         }
-        let modal=Modal::new(Id::new("access-consent")).show(ctx,|ui|{
+        let frame = Frame::new()
+            .fill(Color32::from_rgb(21, 38, 67))
+            .stroke(Stroke::new(1_f32, Color32::from_white_alpha(87)))
+            .corner_radius(26)
+            .inner_margin(26);
+        let id = Id::new("access-consent");
+        let area = Modal::default_area(id).fade_in(!cfg!(feature = "screenshot"));
+        let modal = Modal::new(id).area(area).frame(frame).show(ctx, |ui| {
             ui.set_width(460.);
-            ui.spacing_mut().item_spacing=vec2(10.,12.);
-            ui.add_space(5.);
-            ui.label(RichText::new("Permitir o controle do Skydive?").font(strong(21.)).color(INK));
-            ui.label("O Skydive tem permissões mais altas. Para focar a entrada e controlar o microfone, o Windows precisa da sua confirmação.");
+            ui.spacing_mut().item_spacing=vec2(10.,14.);
+            ui.label(RichText::new("Permitir o controle do Skydive?").font(strong(23.)).color(INK));
+            ui.label("O Skydive tem permissões mais altas. O Windows precisa da sua confirmação para focar a entrada e controlar o microfone.");
             ui.label(RichText::new("sky-jarvis-access.exe").font(strong(16.)).color(ACCENT));
             ui.label("Só o auxiliar recebe a permissão. Ele verifica os controles sem ligar o microfone. O acesso termina ao fechar o painel ou clicar em Encerrar acesso.");
-            ui.label(RichText::new("Você pode continuar treinando e testando sua voz sem autorizar.").size(14.).color(MUTED));
-            let (row,_)=ui.allocate_exact_size(vec2(460.,44.),Sense::hover());
-            if button(ui,r(row.left(),row.top(),172.,42.),"Agora não",Icon::Stop,BG,MUTED){self.explain=false;}
-            if button(ui,r(row.right()-260.,row.top(),260.,42.),"Solicitar ao Windows",Icon::Shield,ACCENT,WHITE){self.request(engine);}
-            ui.add_space(4.);
+            ui.label(RichText::new("Você pode treinar e testar sua voz sem autorizar o acesso.").size(14.).color(MUTED));
+            ui.add_space(3.);
+            let (row,_)=ui.allocate_exact_size(vec2(460.,48.),Sense::hover());
+            if button(ui,r(row.left(),row.top(),177.,48.),"Agora não",Icon::Stop,PALE,MUTED) {self.explain=false;}
+            if button(ui,r(row.right()-273.,row.top(),273.,48.),"Solicitar ao Windows",Icon::Shield,ACCENT,WHITE){self.request(engine);}
         });
         if modal.should_close() {
             self.explain = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_opens_explanation_and_escape_dismisses_without_requesting_access() {
+        let ctx = Context::default();
+        theme(&ctx);
+        let engine = Engine::default();
+        let mut dialog = Permission {
+            state: Access::Required,
+            explain: false,
+            request_once: false,
+            busy: false,
+            checked: Instant::now(),
+        };
+        let bounds = r(800., 29., 170., 40.);
+        let render = |dialog: &mut Permission, events: Vec<Event>| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(r(0., 0., 1050., 710.)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| dialog.header(ui, &engine, bounds));
+                    dialog.dialog(ctx, &engine);
+                },
+            );
+        };
+        render(&mut dialog, vec![]);
+        for pressed in [true, false] {
+            let pos = bounds.center();
+            render(
+                &mut dialog,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        render(&mut dialog, vec![]);
+        assert!(dialog.explain);
+        assert!(!dialog.busy);
+        render(
+            &mut dialog,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!dialog.explain);
+        assert!(!dialog.busy);
     }
 }

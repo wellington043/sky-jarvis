@@ -6,6 +6,14 @@ O aplicativo é escrito em Rust, com interface nativa em egui. O reconhecimento 
 
 ![Painel do Sky Jarvis com controles separados de escuta e de microfone do Skydive](docs/painel.png)
 
+## Usar o painel
+
+Na barra superior, clique em uma aba, arraste a seleção ou use **Tab** e as setas. Em **Visão geral**, a esfera reage ao nível do microfone durante a escuta. **Pausar escuta** interrompe o reconhecimento local e a leitura. Para fechar apenas o microfone do Skydive, use **Silenciar Skydive**.
+
+Você pode consultar **Voz e leitura** e **Ajustes** enquanto a escuta está ativa. Para editar essas opções, clique em **Pausar escuta** no topo. Volte a **Visão geral** para reiniciar a escuta.
+
+A interface usa uma implementação própria em Rust e egui inspirada nos [componentes do Liquid Glass UI](https://liquidglass.onemorethink.dev/docs). O cenário é gerado localmente. O efeito de vidro usa a textura desse cenário, sem capturar o desktop.
+
 ## Compilar e abrir
 
 Use Windows 11 x64, [Rust estável](https://rustup.rs/) com o alvo padrão MSVC e as ferramentas de compilação do Visual Studio para desenvolvimento em C++ com o Windows SDK. A primeira compilação baixa as dependências e os binários nativos do sherpa-onnx.
@@ -22,7 +30,7 @@ Ao copiar o executável, mantenha ao lado dele o auxiliar `sky-jarvis-access.exe
 ## Primeiros passos
 
 1. Em **Visão geral**, clique em **Baixar modelo**. O download de aproximadamente 640 MiB ocorre uma vez. Em **Ajustes**, você pode verificar e reparar os arquivos.
-2. Escolha o microfone em **Ajustes**. Para usar o padrão do sistema, deixe a opção inicial. Se a voz baixa não for detectada, reduza o limiar.
+2. Escolha o microfone em **Ajustes**. Para usar o padrão do sistema, deixe a opção inicial. Se a voz baixa não for detectada, reduza o limiar. [Veja a tela de ajustes](docs/ajustes.png).
 3. Clique em **Testar chamada**, espere a indicação para falar e diga “Ei, Jarvis”. O resultado mostra a transcrição e o tempo de reconhecimento. O teste funciona sem o Skydive aberto.
 4. Se quiser personalizar a chamada, use **Treinar voz**. O treino é opcional.
 5. Para controlar o Skydive, abra-o no Windows e clique em **Iniciar escuta**. Minimize o painel para usar outro aplicativo. Diga a chamada, faça uma pausa e aguarde a confirmação do microfone antes de ditar a tarefa.
@@ -40,7 +48,7 @@ O nome de ativação é configurável. Ao escolher “Luna”, por exemplo, diga
 
 Se o Skydive estiver em um nível de integridade mais alto, o Windows pode impedir o acesso aos controles da janela mesmo com a permissão de microfone ativada. O Sky Jarvis compara os níveis dos dois processos e mostra **Autorizar acesso** em **Visão geral** quando detecta essa diferença.
 
-![Aviso e botão Autorizar acesso na tela inicial](docs/acesso.png)
+![Diálogo de autorização do auxiliar do Skydive](docs/acesso.png)
 
 1. Clique em **Autorizar acesso** e leia a explicação.
 2. Clique em **Solicitar ao Windows**. Confira o nome e a origem de `sky-jarvis-access.exe` na confirmação do sistema. Autorize somente uma cópia de confiança.
@@ -55,7 +63,7 @@ Quando os níveis são iguais, o aplicativo não solicita elevação. Se a entra
 
 ## Perfil de voz
 
-![Cinco amostras de voz e teste local no painel](docs/treino.png)
+![Progresso do treino de voz e teste local no painel](docs/treino.png)
 
 Grave cinco amostras da chamada em ritmos, volumes e entonações diferentes. O progresso é salvo a cada amostra. Use **Desfazer última** para repetir uma gravação ou **Apagar perfil** para excluir o treino local.
 
@@ -67,7 +75,7 @@ A voz padrão usa o sintetizador do Windows com preferência por português do B
 
 A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Com **Exigir o prefixo “Voz:”** marcado, só as respostas que começam com `Voz:` são encaminhadas para síntese. Desmarque essa opção para ler respostas comuns. Com Fish Audio, essa escolha permite enviar ao provedor o texto das respostas que passam pelo filtro local. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
 
-A leitura funciona durante a escuta ativa. Confira o indicador na barra lateral se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
+A leitura funciona durante a escuta ativa. Confira o cartão **Voz e leitura** em **Visão geral** se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
 
 ### Fish Audio (opcional)
 
@@ -86,11 +94,11 @@ A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exe
 
 ### Se a Fish Audio demorar ou falhar
 
-A barra lateral mostra o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
+O cartão **Voz e leitura** e o rodapé mostram o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
 
 Se a transmissão cair depois de começar, o Sky Jarvis evita repetir a frase automaticamente. Uma recusa por chave, saldo ou limite de requisições também interrompe as tentativas automáticas. Confira o aviso no rodapé.
 
-Após uma falha online, o último trecho fica em memória por até 90 segundos, até a próxima leitura ou até você pausar a escuta. Você pode escolher uma das ações na barra lateral.
+Após uma falha online, o último trecho fica em memória por até 90 segundos, até a próxima leitura ou até você pausar a escuta. Você pode escolher uma das ações no rodapé.
 
 - **Tentar novamente** envia o trecho inteiro de novo à Fish Audio.
 - **Ler no Windows** usa a voz local apenas nesse trecho e mantém sua preferência para a próxima resposta.

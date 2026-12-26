@@ -9,27 +9,14 @@ use sky_jarvis::{
     settings::{Settings, Training, valid_name},
 };
 use std::time::{Duration, Instant};
-const SIDEBAR: f32 = 222.;
-const PAGES: [(&str, &str, Icon); 4] = [
-    ("Visão geral", "Controle o Skydive por voz.", Icon::Home),
-    (
-        "Treinar voz",
-        "Personalize a chamada e teste sem abrir o Skydive.",
-        Icon::Mic,
-    ),
-    (
-        "Voz e leitura",
-        "Escolha como ouvir as respostas do Skydive.",
-        Icon::Sound,
-    ),
-    (
-        "Ajustes",
-        "Configure a chamada, o microfone e o modelo de voz.",
-        Icon::Sliders,
-    ),
+const PAGES: [(&str, Icon); 4] = [
+    ("Visão geral", Icon::Home),
+    ("Treinar voz", Icon::Mic),
+    ("Voz e leitura", Icon::Sound),
+    ("Ajustes", Icon::Sliders),
 ];
-
 pub struct App {
+    sky: crate::sky::Sky,
     engine: Engine,
     reading: Reading,
     voice_stage: Stage,
@@ -71,6 +58,7 @@ impl App {
             0
         };
         Self {
+            sky: crate::sky::Sky::new(ctx),
             engine: Engine::default(),
             reading: Reading::default(),
             voice_stage: Stage::Complete,
@@ -251,199 +239,118 @@ impl App {
         self.engine.install();
         self.message("Verificando arquivos do modelo…", false);
     }
-    fn side(&mut self, ui: &mut Ui, height: f32) {
-        let p = ui.painter();
-        p.rect_filled(r(0., 0., SIDEBAR, height), 0, WHITE);
-        p.vline(SIDEBAR, 0.0..=height, Stroke::new(1_f32, LINE));
-        p.rect_filled(r(24., 34., 40., 40.), 12, ACCENT);
-        icon(p, pos2(44., 54.), Icon::Wave, 26., WHITE);
-        title(ui, 76., 53., "Sky Jarvis", 24., INK);
-        title(ui, 28., 121., "PAINEL", 12., MUTED);
-        for (index, (label, _, glyph)) in PAGES.iter().enumerate() {
-            let y = 147. + index as f32 * 53.;
-            let rect = r(16., y, SIDEBAR - 32., 45.);
-            let response = ui
-                .interact(rect, Id::new(("nav", index)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, *label));
-            if response.clicked() {
-                self.page = index;
-                self.confirm = false;
+    fn playback(&self) -> (&'static str, String, Color32) {
+        let elapsed = format!("Aguardando há {} s", self.voice_since.elapsed().as_secs());
+        let (label, hint, col) = if self.engine.failure().is_some() {
+            ("Falha de leitura", "Trecho disponível", RED)
+        } else if self.engine.playing() {
+            match self.voice_stage {
+                Stage::Contacting => ("Fish Audio", elapsed.as_str(), ACCENT),
+                Stage::Retrying => ("2ª tentativa", elapsed.as_str(), ACCENT),
+                Stage::Playing => ("Reproduzindo", "Saída do Windows", GREEN),
+                Stage::Complete => ("Preparando voz", "Aguarde", ACCENT),
             }
-            let chosen = self.page == index;
-            if chosen || response.hovered() || response.has_focus() {
-                ui.painter()
-                    .rect_filled(rect, 10, if chosen { PALE } else { BG });
-            }
-            let color = if chosen { ACCENT } else { MUTED };
-            icon(ui.painter(), pos2(43., y + 22.), *glyph, 21., color);
-            title(ui, 66., y + 22., label, 16., color);
-        }
-        let recovery = self.engine.failure().is_some();
-        if recovery {
-            let y = height - 329.;
-            if button(
-                ui,
-                r(16., y, 190., 37.),
-                "Tentar novamente",
-                Icon::Play,
-                ACCENT,
-                WHITE,
-            ) {
-                self.engine.replay(false);
-                self.message("Reenviando o trecho à Fish Audio…", false);
-            }
-            if button(
-                ui,
-                r(16., y + 43., 190., 37.),
-                "Ler no Windows",
-                Icon::Sound,
-                PALE,
-                ACCENT,
-            ) {
-                self.engine.replay(true);
-                self.message("Usando a voz do Windows apenas para este trecho.", false);
-            }
-        }
-        if self.settings.read || self.engine.playing() || recovery {
-            let elapsed = format!("Aguardando há {} s", self.voice_since.elapsed().as_secs());
-            let (label, hint, col) = if recovery {
-                ("Falha de leitura", "Trecho disponível", RED)
-            } else if self.engine.playing() {
-                match self.voice_stage {
-                    Stage::Contacting => ("Fish Audio", elapsed.as_str(), ACCENT),
-                    Stage::Retrying => ("2ª tentativa", elapsed.as_str(), ACCENT),
-                    Stage::Playing => ("Reproduzindo", "Saída do Windows", GREEN),
-                    Stage::Complete => ("Preparando voz", "Aguarde", ACCENT),
-                }
-            } else if self.mode != Some(Mode::Live) || !self.ready {
-                ("Leitura pausada", "Inicie a escuta", MUTED)
+        } else if !self.settings.read {
+            ("Leitura desligada", "Ative em Voz e leitura", MUTED)
+        } else if self.mode != Some(Mode::Live) || !self.ready {
+            ("Leitura pausada", "Inicie a escuta", MUTED)
+        } else {
+            let state = if matches!(
+                self.reading,
+                Reading::Sent | Reading::Sensitive | Reading::MissingPrefix
+            ) && self.reading_updated.elapsed() > Duration::from_secs(14)
+            {
+                Reading::WaitingText
             } else {
-                let state = if matches!(
-                    self.reading,
-                    Reading::Sent | Reading::Sensitive | Reading::MissingPrefix
-                ) && self.reading_updated.elapsed() > Duration::from_secs(14)
-                {
-                    Reading::WaitingText
-                } else {
-                    self.reading
-                };
-                match state {
-                    Reading::WaitingWindow => ("Leitura ativa", "Aguardando janela", GREEN),
-                    Reading::WaitingText => ("Leitura ativa", "Aguardando texto", GREEN),
-                    Reading::MissingPrefix => ("Sem leitura", "Faltou o prefixo Voz:", RED),
-                    Reading::Sensitive => ("Fala bloqueada", "Dados sensíveis", RED),
-                    Reading::Recognized => ("Texto detectado", "Conferindo resposta", ACCENT),
-                    Reading::Sent => ("Texto processado", "Leitura de voz", GREEN),
-                    Reading::Failure => ("Leitura falhou", "Veja o aviso abaixo", RED),
-                }
+                self.reading
             };
-            let top = height - 236.;
-            ui.painter().rect_filled(r(16., top, 190., 83.), 12, BG);
-            icon(ui.painter(), pos2(39., top + 27.), Icon::Sound, 18., col);
-            title(ui, 56., top + 27., label, 15., col);
-            txt(ui, 31., top + 56., hint, 14., MUTED);
-        }
-        let p = ui.painter();
-        line(ui, 24., height - 131., SIDEBAR - 48.);
-        p.circle_filled(
-            pos2(34., height - 96.),
-            5.,
-            if self.installed { GREEN } else { MUTED },
-        );
-        title(ui, 50., height - 97., "Parakeet v3", 16., INK);
-        txt(
-            ui,
-            50.,
-            height - 73.,
-            if self.downloading {
-                "Instalando…"
-            } else if self.installed {
-                "Modelo local"
-            } else {
-                "Baixe em Ajustes"
-            },
-            14.,
-            MUTED,
-        );
-        txt(
-            ui,
-            28.,
-            height - 32.,
-            concat!("Sky Jarvis   v", env!("CARGO_PKG_VERSION")),
-            13.,
-            MUTED,
-        );
-    }
-    fn general(&mut self, ui: &mut Ui, x: f32, w: f32) {
-        let a = x + 30.;
-        let live = self.mode.is_some();
-        hero(ui, r(x, 123., w, 222.), self.level, self.ready);
-        let badge = match (self.mode, self.ready) {
-            (None, _) if !self.installed => "PRIMEIRO ACESSO",
-            (None, _) => "ESCUTA PAUSADA",
-            (_, false) => "PREPARANDO",
-            (Some(Mode::Live), _) => "ESCUTA ATIVA",
-            (Some(Mode::Train), _) => "GRAVANDO AMOSTRA",
-            (Some(Mode::Test), _) => "TESTE LOCAL",
+            match state {
+                Reading::WaitingWindow => ("Leitura ativa", "Aguardando janela", GREEN),
+                Reading::WaitingText => ("Leitura ativa", "Aguardando texto", GREEN),
+                Reading::MissingPrefix => ("Sem leitura", "Faltou o prefixo Voz:", RED),
+                Reading::Sensitive => ("Fala bloqueada", "Dados sensíveis", RED),
+                Reading::Recognized => ("Texto detectado", "Conferindo resposta", ACCENT),
+                Reading::Sent => ("Texto processado", "Leitura de voz", GREEN),
+                Reading::Failure => ("Leitura falhou", "Veja o aviso abaixo", RED),
+            }
         };
-        ui.painter().circle_filled(
-            pos2(a + 5., 159.),
-            5.,
-            if self.ready {
-                Color32::from_rgb(96, 241, 185)
-            } else {
-                TINT
-            },
+
+        (label, hint.to_owned(), col)
+    }
+
+    fn general(&mut self, ui: &mut Ui, x: f32, w: f32, bottom: f32) {
+        let cx = x + w * 0.5;
+        let card_y = bottom - 180.;
+        let controls = card_y - 82. - (bottom - 672.).max(0.) * 0.34;
+        let available = controls - 190.;
+        let cy = 91. + available * 0.5 + (available - 256.).max(0.) * 0.25;
+        let diameter = (available - 24.).clamp(130., 264.);
+        orb(
+            ui,
+            self.sky.orb.id(),
+            pos2(cx, cy),
+            diameter,
+            self.level,
+            self.ready,
         );
-        title(ui, a + 20., 159., badge, 12.5, TINT);
+        let live = self.mode.is_some();
+        let badge = match (self.mode, self.ready) {
+            (None, _) if !self.installed => "Primeiro acesso",
+            (None, _) => "Escuta pausada",
+            (_, false) => "Preparando microfone",
+            (Some(Mode::Live), _) => "Escuta ativa",
+            (Some(Mode::Train), _) => "Gravando amostra",
+            (Some(Mode::Test), _) => "Teste local",
+        };
+        let p = ui.painter();
+        let dot = if self.ready {
+            GREEN
+        } else {
+            Color32::from_rgb(192, 215, 249)
+        };
+        let g = p.layout_no_wrap(badge.into(), strong(15.), INK);
+        let point = pos2(cx - (g.size().x + 16.) * 0.5, controls - 87.);
+        p.circle_filled(point, 8., dot.gamma_multiply(0.14));
+        p.circle_filled(point, 4., dot);
+        p.galley(point + vec2(14., -g.size().y * 0.5), g, INK);
         let head = if self.installed {
             format!("Diga “Ei, {}”", self.settings.wake)
         } else {
             "Prepare sua voz".into()
         };
-        let size = (390. / (head.chars().count() as f32 * 0.54)).min(33.);
-        title(ui, a, 201., head, size, WHITE);
-        txt(
-            ui,
-            a,
-            242.,
-            if self.installed {
-                "Chame o Skydive mesmo em outro aplicativo."
-            } else {
-                "Baixe o Parakeet v3 para reconhecer comandos."
-            },
-            16.,
-            TINT,
-        );
+        let text = fit(ui, &head, 43., w * 0.84, WHITE);
+        let pos = pos2(cx - text.size().x / 2., controls - 49. - text.size().y / 2.);
+
+        p.galley(pos, text, WHITE);
         if self.downloading {
             ui.put(
-                r(a, 281., 320., 29.),
+                r(cx - 170., controls + 9., 340., 30.),
                 ProgressBar::new(self.engine.progress()).show_percentage(),
             );
         } else if !self.installed {
             if button(
                 ui,
-                r(a, 274., 252., 44.),
+                r(cx - 130., controls, 260., 48.),
                 "Baixar modelo  ·  640 MiB",
                 Icon::Download,
-                WHITE,
                 ACCENT,
+                WHITE,
             ) {
                 self.download();
             }
         } else {
+            let normal = matches!(self.mode, None | Some(Mode::Live));
             if button(
                 ui,
-                r(a, 274., 164., 44.),
+                r(cx - if normal { 190. } else { 87. }, controls, 174., 48.),
                 if live {
                     "Pausar escuta"
                 } else {
                     "Iniciar escuta"
                 },
                 if live { Icon::Pause } else { Icon::Play },
-                WHITE,
                 ACCENT,
+                WHITE,
             ) {
                 if live {
                     self.stop()
@@ -451,41 +358,41 @@ impl App {
                     self.start(Mode::Live)
                 }
             }
-            if matches!(self.mode, None | Some(Mode::Live))
+            if normal
                 && button(
                     ui,
-                    r(a + 176., 274., 189., 44.),
+                    r(cx - 6., controls, 196., 48.),
                     "Silenciar Skydive",
                     Icon::Mute,
-                    Color32::from_white_alpha(34),
+                    PALE,
                     WHITE,
                 )
             {
-                self.engine.mute()
+                self.engine.mute();
             }
         }
-        let y = 365.;
-        let half = (w - 20.) * 0.5;
-        for (j, (label, glyph)) in [
-            ("Comandos de voz", Icon::Wave),
-            ("Perfil de voz", Icon::Mic),
+        let col = (w - 32.) / 3.;
+        let row = |k: f32| r(x + (col + 16.) * k, card_y, col, 180.);
+        for (k, (label, glyph, tint)) in [
+            ("Comandos de voz", Icon::Wave, ACCENT),
+            ("Perfil de voz", Icon::Mic, Color32::from_rgb(206, 183, 255)),
+            (
+                "Voz e leitura",
+                Icon::Sound,
+                Color32::from_rgb(121, 241, 221),
+            ),
         ]
         .into_iter()
         .enumerate()
         {
-            let left = x + j as f32 * (half + 20.);
-            card(ui, r(left, y, half, 244.));
-            ui.painter()
-                .rect_filled(r(left + 22., y + 21., 35., 35.), 10, PALE);
-            icon(
-                ui.painter(),
-                pos2(left + 39.5, y + 38.5),
-                glyph,
-                20.,
-                ACCENT,
-            );
-            title(ui, left + 69., y + 38., label, 19., INK);
+            let panel = row(k as f32);
+            card(ui, panel);
+            let pos = panel.min + vec2(32., 32.);
+            icon(ui.painter(), pos, glyph, 22., tint);
+            title(ui, pos.x + 22., pos.y, label, 18., INK);
         }
+        let y = card_y;
+        let right = x + col - 22.;
         for (j, (action, phrase)) in [
             ("Ativar", self.settings.wake.as_str()),
             ("Silenciar", "Parar"),
@@ -493,83 +400,104 @@ impl App {
         .into_iter()
         .enumerate()
         {
-            let cy = y + 88. + 46. * j as f32;
-            txt(ui, x + 24., cy, action, 15.5, MUTED);
-            let label = format!("“{phrase}”");
-            let size = (205. / (label.chars().count() as f32 * 0.52)).min(16.);
-            ui.painter().text(
-                pos2(x + half - 24., cy),
-                Align2::RIGHT_CENTER,
-                label,
-                strong(size),
-                INK,
-            );
+            let cy = y + 70. + j as f32 * 29.;
+            txt(ui, x + 22., cy, action, 15., MUTED);
+            let t = fit(ui, &format!("“{phrase}”"), 16., col - 117., INK);
+            ui.painter()
+                .galley(pos2(right - t.size().x, cy - t.size().y * 0.5), t, INK);
         }
-        line(ui, x + 24., y + 111., half - 48.);
+        let action = |k: f32| r(row(k).left() + 19., y + 122., col - 38., 40.);
         if button(
             ui,
-            r(x + 22., y + 180., half - 44., 42.),
+            action(0.),
             if live {
                 "Ver teste e treino"
             } else {
                 "Testar chamada"
             },
-            if live { Icon::Arrow } else { Icon::Mic },
+            if live { Icon::Chevron } else { Icon::Play },
             PALE,
-            ACCENT,
+            INK,
         ) {
-            if live {
-                self.page = 1;
-            } else {
-                self.start(Mode::Test)
+            self.page = 1;
+            if !live {
+                self.start(Mode::Test);
             }
         }
-        let b = x + half + 20.;
         let n = self.training.samples.len();
-        title(ui, b + 24., y + 88., format!("{n} de 5 amostras"), 16., INK);
-        for i in 0..5 {
-            let width = (half - 64.) / 5.;
-            ui.painter().rect_filled(
-                r(b + 24. + i as f32 * (width + 4.), y + 111., width, 7.),
-                4,
-                if i < n { ACCENT } else { LINE },
+        let left = row(1.).left() + 22.;
+        txt(ui, left, y + 70., format!("{n} de 5 amostras"), 15., MUTED);
+        if n == 5 {
+            icon(
+                ui.painter(),
+                pos2(left + col - 61., y + 70.),
+                Icon::Check,
+                19.,
+                GREEN,
             );
         }
-        txt(
-            ui,
-            b + 24.,
-            y + 143.,
-            if n == 5 {
-                "Perfil ativo neste computador."
-            } else {
-                "Treine com diferentes entonações."
-            },
-            15.,
-            MUTED,
-        );
+        let bar = (col - 44. - 24.) / 5.;
+        for i in 0..5 {
+            ui.painter().rect_filled(
+                r(left + i as f32 * (bar + 6.), y + 95., bar, 6.),
+                3,
+                if i < n {
+                    ACCENT
+                } else {
+                    Color32::from_white_alpha(43)
+                },
+            );
+        }
         if button(
             ui,
-            r(b + 22., y + 180., half - 44., 42.),
+            action(1.),
             match n {
                 0 => "Treinar minha voz",
                 5 => "Ver perfil",
                 _ => "Continuar treino",
             },
-            Icon::Arrow,
+            Icon::Chevron,
             PALE,
-            ACCENT,
+            INK,
         ) {
             self.page = 1;
         }
+        let left = row(2.).left() + 22.;
+        let (state, hint, tint) = self.playback();
+        let provider = if self.settings.online {
+            "Fish Audio"
+        } else {
+            "Windows"
+        };
+        title(ui, left, y + 70., state, 15.5, tint);
+        txt(
+            ui,
+            left,
+            y + 99.,
+            if self.engine.playing() || self.ready && self.settings.read {
+                hint
+            } else {
+                format!("{provider}   ·   Volume {}%", self.settings.volume)
+            },
+            15.,
+            MUTED,
+        );
+        if self.engine.playing() {
+            if button(ui, action(2.), "Parar leitura", Icon::Stop, PALE, WHITE) {
+                self.engine.silence();
+            }
+        } else if button(ui, action(2.), "Configurar voz", Icon::Sliders, PALE, INK) {
+            self.page = 2;
+        }
     }
-    fn train(&mut self, ui: &mut Ui, x: f32, w: f32) {
+    fn train(&mut self, ui: &mut Ui, x: f32, w: f32, top: f32) {
         let a = x + 28.;
         let n = self.training.samples.len();
-        card(ui, r(x, 123., w, 305.));
+        card(ui, r(x, top + 123., w, 305.));
         title(
             ui,
             a,
-            161.,
+            top + 161.,
             format!("Sua chamada   ·   “{}”", self.settings.wake),
             21.,
             INK,
@@ -577,7 +505,7 @@ impl App {
         txt(
             ui,
             a,
-            195.,
+            top + 195.,
             "Grave cinco vezes. Varie o ritmo, o volume e a entonação a cada amostra.",
             16.,
             MUTED,
@@ -593,7 +521,7 @@ impl App {
         .iter()
         .enumerate()
         {
-            let cell = r(a + i as f32 * (width + 12.), 222., width, 90.);
+            let cell = r(a + i as f32 * (width + 12.), top + 222., width, 90.);
             let col = if i == n {
                 ACCENT
             } else if i < n {
@@ -604,7 +532,11 @@ impl App {
             ui.painter().rect(
                 cell,
                 12,
-                if i == n { PALE } else { BG },
+                if i == n {
+                    PALE
+                } else {
+                    Color32::from_black_alpha(34)
+                },
                 Stroke::new(1_f32, if i == n { ACCENT } else { LINE }),
                 StrokeKind::Inside,
             );
@@ -631,7 +563,7 @@ impl App {
         if self.mode.is_some() {
             if button(
                 ui,
-                r(a, 346., 207., 46.),
+                r(a, top + 346., 207., 46.),
                 "Parar escuta local",
                 Icon::Stop,
                 ACCENT,
@@ -643,7 +575,7 @@ impl App {
             if n < 5
                 && button(
                     ui,
-                    r(a, 346., 200., 46.),
+                    r(a, top + 346., 200., 46.),
                     "Gravar amostra",
                     Icon::Mic,
                     ACCENT,
@@ -653,18 +585,18 @@ impl App {
                 self.start(Mode::Train)
             }
             if n == 5 {
-                title(ui, a, 369., "Perfil ativo", 18., GREEN);
+                title(ui, a, top + 369., "Perfil ativo", 18., GREEN);
             }
             if n > 0 {
                 if button(
                     ui,
-                    r(x + w - 222., 346., 194., 46.),
+                    r(x + w - 222., top + 346., 194., 46.),
                     if self.confirm {
                         "Confirmar exclusão"
                     } else {
                         "Apagar perfil"
                     },
-                    Icon::Stop,
+                    Icon::Delete,
                     BG,
                     RED,
                 ) {
@@ -680,12 +612,13 @@ impl App {
                 }
                 if button(
                     ui,
-                    r(x + w - 390., 346., 158., 46.),
+                    r(x + w - 390., top + 346., 158., 46.),
                     "Desfazer última",
-                    Icon::Arrow,
+                    Icon::Reset,
                     BG,
                     MUTED,
                 ) {
+                    self.confirm = false;
                     let old = self.training.samples.pop().unwrap();
                     if let Err(e) = self.training.save() {
                         self.training.samples.push(old);
@@ -694,21 +627,28 @@ impl App {
                 }
             }
         }
-        card(ui, r(x, 448., w, 161.));
-        title(ui, a, 485., "Teste local", 19., INK);
+        card(ui, r(x, top + 448., w, 161.));
+        title(ui, a, top + 485., "Teste local", 19., INK);
         txt(
             ui,
             a,
-            519.,
+            top + 519.,
             "Diga a chamada ou um comando de parada.",
             16.,
             MUTED,
         );
-        txt(ui, a, 548., "O teste não aciona o Skydive.", 16., MUTED);
+        txt(
+            ui,
+            a,
+            top + 548.,
+            "O teste não aciona o Skydive.",
+            16.,
+            MUTED,
+        );
         let bw = (w - 56.) / 48.;
         for i in 0..48 {
             ui.painter().rect_filled(
-                r(a + i as f32 * bw, 577., bw - 3., 9.),
+                r(a + i as f32 * bw, top + 577., bw - 3., 9.),
                 4,
                 if (i as f32) < self.level * 48. {
                     ACCENT
@@ -720,7 +660,7 @@ impl App {
         if self.mode.is_none()
             && button(
                 ui,
-                r(x + w - 222., 495., 194., 44.),
+                r(x + w - 222., top + 495., 194., 44.),
                 "Testar chamada",
                 Icon::Play,
                 PALE,
@@ -733,7 +673,7 @@ impl App {
             title(
                 ui,
                 x + w - 180.,
-                516.,
+                top + 516.,
                 format!(
                     "Fale agora  ·  {} s",
                     9u64.saturating_sub(self.started.elapsed().as_secs())
@@ -744,70 +684,62 @@ impl App {
         }
     }
 
-    fn voice(&mut self, ui: &mut Ui, x: f32, w: f32) {
+    fn voice(&mut self, ui: &mut Ui, x: f32, w: f32, top: f32) {
         let a = x + 28.;
         let b = x + w - 218.;
-        let extra = if self.settings.online { 42. } else { 0. };
-        card(ui, r(x, 123., w, 276. + extra));
-        title(ui, a, 161., "Voz de resposta", 20., INK);
+        card(ui, r(x, top + 123., w, 305.));
+        title(ui, a, top + 159., "Voz de resposta", 20., INK);
         let prefs = &mut self.settings;
-        if button(
+        let mut source = prefs.online as usize;
+        tabs(
             ui,
-            r(a, 183., 172., 42.),
-            "Windows",
-            Icon::Sound,
-            if prefs.online { BG } else { PALE },
-            if prefs.online { MUTED } else { ACCENT },
-        ) {
+            "provider",
+            r(a, top + 181., 338., 48.),
+            &[("Windows", Icon::Sound), ("Fish Audio", Icon::Wave)],
+            &mut source,
+        );
+        if source == 0 && prefs.online {
             self.fish.reset(ui);
-            prefs.online = false;
         }
-        if button(
-            ui,
-            r(a + 182., 183., 172., 42.),
-            "Fish Audio",
-            Icon::Wave,
-            if prefs.online { PALE } else { BG },
-            if prefs.online { ACCENT } else { MUTED },
-        ) {
-            prefs.online = true;
-        }
+        prefs.online = source == 1;
         let mut notice = None;
         if prefs.online {
-            notice = self.fish.draw(ui, x, w);
+            notice = self.fish.draw(ui, x, w, top);
         } else {
+            title(ui, a, top + 270., "Voz do Windows", 15., INK);
             choose(
                 ui,
                 "voice",
-                r(a, 256., w - 277., 37.),
+                r(a + 147., top + 250., w - 203., 40.),
                 &mut prefs.voice,
                 &self.voices,
                 "Automática · preferir português do Brasil",
             );
-            txt(ui, a, 348., "Ritmo", 15., MUTED);
-            ui.put(
-                r(a + 62., 333., 214., 32.),
-                Slider::new(&mut prefs.rate, 0.75..=1.5)
-                    .step_by(0.05)
-                    .fixed_decimals(2)
-                    .suffix("×")
-                    .trailing_fill(true),
+            txt(ui, a, top + 333., "Ritmo", 15., MUTED);
+            slider(
+                ui,
+                r(a + 137., top + 316., w - 192., 34.),
+                "Ritmo",
+                &mut prefs.rate,
+                0.75..=1.5,
+                0.05,
+                "×",
             );
         }
         if self.engine.playing() {
             if button(
                 ui,
-                r(b, 183., 190., 42.),
+                r(b, top + 181., 190., 48.),
                 "Parar leitura",
                 Icon::Stop,
                 PALE,
-                ACCENT,
+                INK,
             ) {
                 self.engine.silence();
             }
         } else if button(
             ui,
-            r(b, 183., 190., 42.),
+            r(b, top + 181., 190., 48.),
             "Ouvir exemplo",
             Icon::Play,
             ACCENT,
@@ -821,41 +753,40 @@ impl App {
                 self.engine.preview(prefs);
             }
         }
-        txt(ui, x + w - 352., 348. + extra, "Volume", 15., MUTED);
-        ui.put(
-            r(x + w - 275., 333. + extra, 242., 32.),
-            Slider::new(&mut prefs.volume, 0..=100)
-                .suffix("%")
-                .trailing_fill(true),
-        );
-        card(ui, r(x, 419. + extra, w, 190. - extra));
-        title(ui, a, 457. + extra * 0.75, "Leitura automática", 20., INK);
-        left_widget(
+        txt(ui, a, top + 393., "Volume", 15., MUTED);
+        slider(
             ui,
-            r(a, 481. + extra * 0.50, w - 56., 32.),
-            Checkbox::new(
-                &mut prefs.read,
-                "Ler respostas visíveis do Skydive durante a escuta",
-            ),
+            r(a + 137., top + 376., w - 192., 34.),
+            "Volume",
+            &mut prefs.volume,
+            0..=100,
+            1.,
+            "%",
         );
-        left_widget(
+        card(ui, r(x, top + 444., w, 165.));
+        title(ui, a, top + 473., "Leitura automática", 20., INK);
+        toggle(
             ui,
-            r(a, 518. + extra * 0.36, w - 56., 32.),
-            Checkbox::new(
-                &mut prefs.marked,
-                "Exigir o prefixo “Voz:” e ignorar respostas comuns",
-            ),
+            r(a, top + 491., w - 56., 36.),
+            "Ler respostas visíveis do Skydive durante a escuta",
+            &mut prefs.read,
+        );
+        toggle(
+            ui,
+            r(a, top + 530., w - 56., 36.),
+            "Exigir o prefixo “Voz:” e ignorar respostas comuns",
+            &mut prefs.marked,
         );
         txt(
             ui,
             a,
-            578.,
+            top + 583.,
             if prefs.online {
                 "A Fish Audio recebe o texto do exemplo e da leitura. Pode haver cobrança."
             } else {
                 "O Windows reconhece o texto da janela de respostas localmente."
             },
-            15.,
+            14.5,
             MUTED,
         );
         match notice {
@@ -867,20 +798,19 @@ impl App {
             None => {}
         }
     }
-    fn settings(&mut self, ui: &mut Ui, x: f32, w: f32) {
+    fn settings(&mut self, ui: &mut Ui, x: f32, w: f32, top: f32) {
         let a = x + 28.;
-        card(ui, r(x, 123., w, 319.));
-        title(ui, a, 159., "Chamada e entrada de áudio", 20., INK);
-        title(ui, a, 220., "Nome de ativação", 16., INK);
-        ui.put(
-            r(a + 180., 201., w - 394., 38.),
-            TextEdit::singleline(&mut self.name)
-                .char_limit(22)
-                .margin(Margin::symmetric(12, 8)),
+        card(ui, r(x, top + 123., w, 319.));
+        title(ui, a, top + 159., "Chamada e entrada de áudio", 20., INK);
+        title(ui, a, top + 220., "Nome de ativação", 16., INK);
+        field(
+            ui,
+            r(a + 180., top + 200., w - 394., 40.),
+            TextEdit::singleline(&mut self.name).char_limit(22),
         );
         if button(
             ui,
-            r(x + w - 169., 200., 141., 39.),
+            r(x + w - 169., top + 200., 141., 40.),
             "Aplicar",
             Icon::Check,
             PALE,
@@ -898,49 +828,51 @@ impl App {
                 self.message("Use de 2 a 22 letras e evite comandos de parada.", true);
             }
         }
-        line(ui, a, 263., w - 56.);
-        title(ui, a, 304., "Microfone", 16., INK);
+        line(ui, a, top + 263., w - 56.);
+        title(ui, a, top + 304., "Microfone", 16., INK);
         choose(
             ui,
             "device",
-            r(a + 180., 285., w - 415., 37.),
+            r(a + 180., top + 284., w - 394., 40.),
             &mut self.settings.device,
             &self.devices,
             "Padrão do Windows",
         );
         if button(
             ui,
-            r(x + w - 169., 284., 141., 39.),
+            r(x + w - 169., top + 284., 141., 40.),
             "Atualizar",
-            Icon::Arrow,
-            BG,
+            Icon::Reset,
+            PALE,
             ACCENT,
         ) {
             self.engine.refresh();
             self.message("Dispositivos atualizados.", false);
         }
-        title(ui, a, 366., "Limiar de fala", 16., INK);
-        ui.put(
-            r(a + 180., 349., 267., 34.),
-            Slider::new(&mut self.settings.sensitivity, 0.002..=0.04)
-                .fixed_decimals(3)
-                .step_by(0.001)
-                .trailing_fill(true),
+        title(ui, a, top + 366., "Limiar de fala", 16., INK);
+        slider(
+            ui,
+            r(a + 180., top + 349., w - 394., 34.),
+            "Limiar de fala",
+            &mut self.settings.sensitivity,
+            0.002..=0.04,
+            0.001,
+            "",
         );
         txt(
             ui,
             a,
-            407.,
+            top + 407.,
             "Reduza o limiar para captar vozes baixas. Aumente se o ruído ativar a escuta.",
             15.,
             MUTED,
         );
-        card(ui, r(x, 462., w, 147.));
-        title(ui, a, 500., "Parakeet TDT v3", 20., INK);
+        card(ui, r(x, top + 462., w, 147.));
+        title(ui, a, top + 500., "Parakeet TDT v3", 20., INK);
         txt(
             ui,
             a,
-            536.,
+            top + 536.,
             "Reconhecimento local   ·   640 MiB   ·   CPU",
             16.,
             MUTED,
@@ -948,7 +880,7 @@ impl App {
         txt(
             ui,
             a,
-            571.,
+            top + 571.,
             if self.installed {
                 "Instalado neste computador."
             } else {
@@ -959,12 +891,12 @@ impl App {
         );
         if self.downloading {
             ui.put(
-                r(x + w - 260., 516., 230., 34.),
+                r(x + w - 260., top + 516., 230., 34.),
                 ProgressBar::new(self.engine.progress()).show_percentage(),
             );
         } else if button(
             ui,
-            r(x + w - 237., 510., 209., 46.),
+            r(x + w - 237., top + 510., 209., 46.),
             if self.installed {
                 "Verificar e reparar"
             } else {
@@ -977,80 +909,67 @@ impl App {
             self.download();
         }
     }
+
     fn draw(&mut self, ui: &mut Ui) {
+        self.sky.background(ui);
         let rect = ui.max_rect();
-        self.side(ui, rect.height());
-        let w = (rect.width() - SIDEBAR - 76.).min(1024.);
-        let x = SIDEBAR + (rect.width() - SIDEBAR - w) / 2.;
-        let (page, subtitle, _) = PAGES[self.page];
-        title(ui, x, 51., page, 30., INK);
-        let override_header = self.page == 0 && self.permission.header(ui, &self.engine, x, w);
-        if !override_header {
-            txt(ui, x, 89., subtitle, 16., MUTED);
+        let (width, h) = (rect.width(), rect.height());
+        let w = (width - if width < 1010. { 56. } else { 80. }).min(1180.);
+        let x = (width - w) * 0.5;
+        let nav = (w - 380.).clamp(532., 592.);
+        let logo = pos2(x + 20., 49.);
+        let p = ui.painter();
+        p.image(
+            self.sky.orb.id(),
+            Rect::from_center_size(logo, vec2(51., 51.)),
+            r(0., 0., 1., 1.),
+            WHITE,
+        );
+        icon(p, logo, Icon::Wave, 23., WHITE);
+        title(ui, x + 50., 48., "Sky Jarvis", 23., INK);
+        let page = self.page;
+        tabs(
+            ui,
+            "nav",
+            r((width - nav) / 2., 22., nav, 54.),
+            &PAGES,
+            &mut self.page,
+        );
+        if page != self.page {
+            self.confirm = false;
         }
-        let tag = if self.settings.online {
-            "Fish Audio"
-        } else {
-            "Voz local"
-        };
-        if self.engine.playing() && (self.page != 2 || self.mode.is_some()) {
-            if button(
-                ui,
-                r(
-                    x + w - if override_header { 390. } else { 183. },
-                    36.,
-                    183.,
-                    42.,
-                ),
-                "Parar leitura",
-                Icon::Stop,
-                PALE,
-                ACCENT,
-            ) {
+        let right = r(x + w - 170., 29., 170., 40.);
+        let locked = self.page > 1 && self.mode.is_some();
+        if self.engine.playing() && self.page != 0 && (self.page != 2 || locked) {
+            if button(ui, right, "Parar leitura", Icon::Stop, PALE, INK) {
                 self.engine.silence();
             }
-        } else if !override_header {
-            icon(
-                ui.painter(),
-                pos2(x + w - 111., 57.),
-                if self.settings.online {
-                    Icon::Sound
-                } else {
-                    Icon::Shield
-                },
-                20.,
-                ACCENT,
-            );
-            title(ui, x + w - 93., 57., tag, 15., ACCENT);
-        }
-        let before = self.settings.clone();
-        if self.page > 1 && self.mode.is_some() {
-            card(ui, r(x, 123., w, 170.));
-            title(ui, x + 28., 166., "Escuta em andamento", 20., INK);
-            txt(
-                ui,
-                x + 28.,
-                201.,
-                "Pause a escuta local para alterar as configurações.",
-                16.,
-                MUTED,
-            );
-            if button(
-                ui,
-                r(x + 28., 226., 195., 42.),
-                "Pausar escuta",
-                Icon::Pause,
-                ACCENT,
-                WHITE,
-            ) {
+        } else if locked {
+            if button(ui, right, "Pausar escuta", Icon::Pause, ACCENT, WHITE) {
                 self.stop();
             }
         } else {
-            match self.page {
-                0 => self.general(ui, x, w),
-                1 => self.train(ui, x, w),
-                2 => self.voice(ui, x, w),
-                _ => self.settings(ui, x, w),
+            self.permission.header(ui, &self.engine, right);
+        }
+        let before = self.settings.clone();
+        let top = (h - 680.) * 0.5 - 7.;
+        let inner = w.min(928.);
+        let left = (width - inner) * 0.5;
+        match self.page {
+            0 => self.general(ui, x, w, h - 72.),
+            1 => self.train(ui, left, inner, top),
+            _ => {
+                ui.scope(|ui| {
+                    if locked {
+                        ui.disable();
+                        ui.set_opacity(0.88);
+                    }
+                    if self.page == 2 {
+                        self.voice(ui, left, inner, top)
+                    } else {
+                        self.settings(ui, left, inner, top)
+                    }
+                });
             }
         }
         if self.settings != before {
@@ -1062,6 +981,7 @@ impl App {
             }
         }
         let failure = self.engine.failure();
+        let retry = failure.is_some();
         let color = if failure.is_some() || self.error && !self.engine.playing() {
             RED
         } else {
@@ -1080,6 +1000,8 @@ impl App {
                 "Preparando o modelo   ·   {:.0}%",
                 self.engine.progress() * 100.
             )
+        } else if locked && !self.error {
+            "Pause a escuta local para editar estas configurações.".into()
         } else if self.page == 2 && self.settings.online && self.fish.dirty() && !self.error {
             "Clique em Salvar para aplicar a chave e o ID da voz.".into()
         } else if !self.status.is_empty() {
@@ -1090,28 +1012,89 @@ impl App {
             "Use Salvar para guardar a chave e o ID da voz neste computador.".into()
         } else if self.page > 1 {
             "As alterações são salvas automaticamente neste computador.".into()
+        } else if self.permission.state == sky_jarvis::skydive::Access::Required {
+            "Use Autorizar acesso para controlar o Skydive pelo microfone.".into()
         } else {
             "Diga “Parar” para silenciar só o Skydive. O Sky Jarvis continua escutando.".into()
         };
-        icon(ui.painter(), pos2(x + 11., 648.), Icon::Info, 18., color);
-        left_widget(
-            ui,
-            r(x + 30., 627., w - 34., 44.),
-            Label::new(RichText::new(msg).size(15.).color(color))
-                .wrap()
-                .halign(Align::Min),
+
+        let mid = h - 36.;
+        let reserve = if retry {
+            if button(
+                ui,
+                r(x + w - 372., mid - 20., 184., 40.),
+                "Tentar novamente",
+                Icon::Play,
+                ACCENT,
+                WHITE,
+            ) {
+                self.engine.replay(false);
+                self.message("Reenviando o trecho à Fish Audio…", false);
+            }
+            if button(
+                ui,
+                r(x + w - 180., mid - 20., 180., 40.),
+                "Ler no Windows",
+                Icon::Sound,
+                PALE,
+                INK,
+            ) {
+                self.engine.replay(true);
+                self.message("Usando a voz do Windows apenas para este trecho.", false);
+            }
+            386.
+        } else {
+            let (label, hint, col) = self.playback();
+            let (text, tint) = if self.engine.playing() || self.page != 0 && self.settings.read {
+                (format!("{label}  ·  {hint}"), col)
+            } else {
+                let model = if self.downloading {
+                    "Baixando modelo"
+                } else if self.installed {
+                    "Parakeet v3"
+                } else {
+                    "Modelo pendente"
+                };
+                (
+                    format!("{model}   ·   v{}", env!("CARGO_PKG_VERSION")),
+                    if self.installed { GREEN } else { MUTED },
+                )
+            };
+            let t = ui.painter().layout_no_wrap(text, strong(14.), MUTED);
+            let pos = pos2(x + w - t.size().x, mid - t.size().y * 0.5);
+            let space = t.size().x + 42.;
+            ui.painter().galley(pos, t, MUTED);
+            ui.painter().circle_filled(pos2(pos.x - 14., mid), 4., tint);
+            space
+        };
+        icon(ui.painter(), pos2(x + 10., mid), Icon::Info, 18., color);
+        let width = w - reserve - 28.;
+        let text = ui
+            .painter()
+            .layout(msg.clone(), FontId::proportional(14.5), color, width);
+        let area = r(x + 28., mid - 31., width, 62.);
+        if text.size().y > area.height() {
+            ui.interact(area, Id::new("notice"), Sense::hover())
+                .on_hover_text(msg);
+        }
+        ui.painter().with_clip_rect(area).galley(
+            pos2(area.left(), (mid - text.size().y * 0.5).max(area.top())),
+            text,
+            color,
         );
     }
 }
-fn left_widget(ui: &mut Ui, rect: Rect, widget: impl Widget) {
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(rect)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.add(widget);
-        },
-    );
+fn fit(ui: &Ui, text: &str, sz: f32, width: f32, color: Color32) -> std::sync::Arc<Galley> {
+    let layout = |size| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), strong(size), color)
+    };
+    let initial = layout(sz);
+    if initial.size().x <= width {
+        initial
+    } else {
+        layout(sz * width / initial.size().x)
+    }
 }
 fn choose(
     ui: &mut Ui,
@@ -1122,6 +1105,7 @@ fn choose(
     default: &str,
 ) {
     ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.spacing_mut().interact_size.y = rect.height();
         ComboBox::from_id_salt(id)
             .width(rect.width())
             .truncate()
@@ -1145,11 +1129,18 @@ impl eframe::App for App {
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ctx, |ui| self.draw(ui));
+        #[cfg(feature = "screenshot")]
+        if ctx.cumulative_pass_nr() == 0 {
+            // egui measures new areas invisibly. eframe saves the first rendered buffer.
+            self.permission.dialog(ctx, &self.engine);
+        }
         self.permission.dialog(ctx, &self.engine);
         ctx.request_repaint_after(Duration::from_millis(if self.mode.is_some() {
             33
+        } else if self.engine.playing() || self.downloading || self.permission.busy {
+            100
         } else {
-            160
+            340
         }));
     }
 }

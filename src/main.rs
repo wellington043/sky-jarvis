@@ -1,15 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod fish_form;
+mod glass;
 mod paint;
 mod permission;
+mod sky;
 mod ui;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    let size = [1120., 744.];
+    #[cfg(feature = "screenshot")]
+    let size = match std::env::var("SKY_JARVIS_SIZE").as_deref() {
+        Ok("small") => [960., 680.],
+        Ok("large") => [1440., 960.],
+        _ => size,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1080., 712.])
-            .with_min_inner_size([992., 684.])
+            .with_inner_size(size)
+            .with_min_inner_size([960., 680.])
             .with_icon(paint::app_icon()),
         ..Default::default()
     };
