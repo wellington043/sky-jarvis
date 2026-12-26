@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod fish_form;
 mod paint;
+mod permission;
 mod ui;
 use eframe::egui;
 

@@ -5,10 +5,10 @@ Use um perfil vazio ao desenvolver e ao capturar imagens. No PowerShell, dentro 
 ```powershell
 $env:SKY_JARVIS_HOME = Join-Path $env:TEMP ("sky-jarvis-" + [guid]::NewGuid())
 cargo fmt --all -- --check
-cargo clippy --release --locked --all-targets -- -D warnings
+cargo clippy --workspace --release --locked --all-targets -- -D warnings
 cargo build --release --locked
 $env:PATH = "$PWD\target\release;$env:PATH"
-cargo test --release --locked
+cargo test --workspace --release --locked
 ```
 
 Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza quatro frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
@@ -26,9 +26,14 @@ cargo run --release --locked --example offline
 | `src/engine.rs` | Sessões de treino, teste e escuta, filas e cancelamento |
 | `src/audio.rs`, `src/model.rs` | Captura, segmentação, treino acústico, verificação SHA-256 e inferência |
 | `src/commands.rs` | Frases de ativação e parada, filtros para leitura |
-| `src/skydive.rs` | Identificação do pacote, foco, controles e sessões de áudio |
+| `access/src/skydive.rs` | Identificação do pacote, foco, controles e sessões de áudio |
+| `access/src/lib.rs`, `access/src/session.rs` | Níveis de integridade, confirmação do Windows e canal local da sessão |
+| `src/permission.rs`, `src/bin/sky-jarvis-access.rs` | Interface de autorização e entrada do auxiliar separado |
+| `src/fish_form.rs`, `src/fish.rs` | Credenciais locais protegidas pelo Windows e cliente da Fish Audio |
 | `src/reader.rs`, `src/speech.rs` | Captura de janela, OCR, síntese e reprodução |
 | `src/settings.rs` | Preferências e perfil de voz locais |
+
+Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`.
 
 ## Capturas da interface
 

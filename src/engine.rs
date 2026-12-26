@@ -25,6 +25,8 @@ pub enum Mode {
     Train,
 }
 pub enum Event {
+    Access(skydive::Access),
+    AccessResult(Result<&'static str, String>),
     Ready,
     Done,
     Sample(Signature, String),
@@ -42,6 +44,7 @@ struct Signals {
     level: AtomicU32,
     progress: AtomicU32,
     playing: AtomicBool,
+    bridge: skydive::Bridge,
     control: Mutex<()>,
     requested: AtomicU64,
 }
@@ -103,7 +106,13 @@ impl Session {
             if !current() {
                 return;
             }
-            let result = speech::in_apartment(|| skydive::control(cmd, || s.active()));
+            let action = match cmd {
+                Command::Wake => skydive::Action::Wake,
+                Command::Mute => skydive::Action::Mute,
+                Command::Other => return,
+            };
+            let result = speech::in_apartment(|| s.signals.bridge.control(action, || s.active()));
+            let _ = s.tx.send((0, Event::Access(s.signals.bridge.status())));
             if !current() {
                 return;
             }
@@ -170,6 +179,32 @@ impl Engine {
             tx: self.tx.clone(),
             speech: self.speech.clone(),
         }
+    }
+    pub fn inspect_access(&self) {
+        let s = self.session();
+        thread::spawn(move || {
+            let _ = s.tx.send((0, Event::Access(s.signals.bridge.status())));
+        });
+    }
+    pub fn authorize(&self) {
+        let s = self.session();
+        thread::spawn(move || {
+            let result =
+                speech::in_apartment(|| s.signals.bridge.authorize()).map_err(|e| e.to_string());
+            let _ = s.tx.send((0, Event::Access(s.signals.bridge.status())));
+            let _ = s.tx.send((0, Event::AccessResult(result)));
+        });
+    }
+    pub fn disconnect(&self) {
+        let s = self.session();
+        thread::spawn(move || {
+            s.signals.bridge.disconnect();
+            let _ = s.tx.send((0, Event::Access(s.signals.bridge.status())));
+            let _ = s.tx.send((
+                0,
+                Event::AccessResult(Ok("Acesso encerrado. O auxiliar foi desconectado.")),
+            ));
+        });
     }
     pub fn refresh(&self) {
         let tx = self.tx.clone();

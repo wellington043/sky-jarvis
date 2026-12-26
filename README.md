@@ -17,7 +17,7 @@ cargo build --release --locked
 .\target\release\sky-jarvis.exe
 ```
 
-Ao copiar o executável, mantenha ao lado dele as DLLs de sherpa-onnx e ONNX Runtime geradas na mesma pasta. Usar outra versão do runtime pode impedir a inicialização.
+Ao copiar o executável, mantenha ao lado dele o auxiliar `sky-jarvis-access.exe` e as DLLs de sherpa-onnx e ONNX Runtime geradas na mesma pasta. Usar outra versão do runtime pode impedir a inicialização.
 
 ## Primeiros passos
 
@@ -35,6 +35,23 @@ Ao copiar o executável, mantenha ao lado dele as DLLs de sherpa-onnx e ONNX Run
 | **Pausar escuta** | Interrompe a escuta local e a leitura automática. O microfone do Skydive é independente. |
 
 O nome de ativação é configurável. Ao escolher “Luna”, por exemplo, diga “Ei, Luna” ou “Chega Luna”. Use a frase sozinha para evitar ambiguidades. **O Skydive pode ouvir o comando de parada antes de ficar em silêncio.** Use o botão se precisar evitar isso.
+
+## Permissão para controlar o Skydive
+
+Se o Skydive estiver em um nível de integridade mais alto, o Windows pode impedir o acesso aos controles da janela mesmo com a permissão de microfone ativada. O Sky Jarvis compara os níveis dos dois processos e mostra **Autorizar acesso** em **Visão geral** quando detecta essa diferença.
+
+![Aviso e botão Autorizar acesso na tela inicial](docs/acesso.png)
+
+1. Clique em **Autorizar acesso** e leia a explicação.
+2. Clique em **Solicitar ao Windows**. Confira o nome e a origem de `sky-jarvis-access.exe` na confirmação do sistema. Autorize somente uma cópia de confiança.
+3. Aguarde o resultado no rodapé. A verificação consulta os controles sem ligar o microfone nem repetir comandos anteriores. No modo compacto, o auxiliar consegue identificar o botão de expansão antes de ter acesso ao campo de texto.
+4. Quando quiser falar, inicie a escuta e diga a chamada de novo.
+
+Só o auxiliar pede elevação. Ele usa uma conexão local exclusiva com o painel e aceita apenas as ações de ativar e silenciar a voz da janela verificada do Skydive. O painel mantém as preferências, a chave da Fish Audio e o reconhecimento de voz no processo normal.
+
+Use **Encerrar acesso** para desconectar o auxiliar. Ele também termina quando o painel fecha. Não há serviço instalado nem autorização permanente. Se cancelar a solicitação, o treino e o teste local continuam disponíveis.
+
+Quando os níveis são iguais, o aplicativo não solicita elevação. Se a entrada não estiver disponível, expanda o painel do Skydive. Se houver uma falha de foco, restaure a janela e tente de novo.
 
 ## Perfil de voz
 
@@ -71,7 +88,7 @@ A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exe
 - O programa salva as preferências, o perfil acústico e o modelo em `%LOCALAPPDATA%\SkyJarvis\community`. A variável `SKY_JARVIS_HOME` permite escolher um diretório separado. Trate o perfil como dado pessoal.
 - A captura é limitada à janela de respostas identificada do pacote do Skydive. Quadros opacos são rejeitados. Imagens e transcrições não são gravadas em disco pelo painel.
 - Com a voz do Windows, o reconhecimento e a síntese funcionam localmente após a instalação do modelo. O próprio Skydive tem processamento e permissões independentes.
-- A integração usa os controles de acessibilidade do pacote do Windows e verifica a sessão de áudio do processo. Mudanças nos botões, nas permissões ou na política de foco do Windows podem impedir o controle. Prefira iniciar ambos com os privilégios normais do usuário. O painel não instala serviços, não pede elevação e não dispara atalhos globais.
+- A integração usa os controles de acessibilidade do pacote do Windows e verifica a sessão de áudio do processo. Mudanças nos botões, nas permissões ou na política de foco do Windows podem impedir o controle. Prefira iniciar ambos com os privilégios normais do usuário. O painel não dispara atalhos globais. A permissão opcional do auxiliar vale somente para a sessão atual.
 - Treino e teste local funcionam sem Skydive. A automação, o OCR e a síntese online precisam de validação em cada ambiente.
 
 ## Desenvolvimento

@@ -5,5 +5,5 @@ pub mod fish;
 pub mod model;
 pub mod reader;
 pub mod settings;
-pub mod skydive;
+pub use sky_jarvis_control as skydive;
 pub mod speech;

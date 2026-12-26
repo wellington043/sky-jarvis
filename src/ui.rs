@@ -29,6 +29,7 @@ const PAGES: [(&str, &str, Icon); 4] = [
 
 pub struct App {
     engine: Engine,
+    permission: crate::permission::Permission,
     fish: crate::fish_form::Form,
     settings: Settings,
     training: Training,
@@ -65,6 +66,7 @@ impl App {
         };
         Self {
             engine: Engine::default(),
+            permission: crate::permission::Permission::new(),
             fish: crate::fish_form::Form::new(),
             settings,
             training,
@@ -90,6 +92,14 @@ impl App {
     fn events(&mut self) {
         while let Some(e) = self.engine.poll() {
             match e {
+                Event::Access(level) => self.permission.state = level,
+                Event::AccessResult(result) => {
+                    self.permission.busy = false;
+                    match result {
+                        Ok(msg) => self.message(msg, false),
+                        Err(e) => self.message(e, true),
+                    }
+                }
                 Event::Devices(list) => self.devices = list,
                 Event::Voices(list) => self.voices = list,
                 Event::Ready => {
@@ -874,7 +884,10 @@ impl App {
         let x = SIDEBAR + (rect.width() - SIDEBAR - w) / 2.;
         let (page, subtitle, _) = PAGES[self.page];
         title(ui, x, 51., page, 30., INK);
-        txt(ui, x, 89., subtitle, 16., MUTED);
+        let override_header = self.page == 0 && self.permission.header(ui, &self.engine, x, w);
+        if !override_header {
+            txt(ui, x, 89., subtitle, 16., MUTED);
+        }
         let tag = if self.settings.online {
             "Fish Audio"
         } else {
@@ -883,7 +896,12 @@ impl App {
         if self.engine.playing() && (self.page != 2 || self.mode.is_some()) {
             if button(
                 ui,
-                r(x + w - 183., 36., 183., 42.),
+                r(
+                    x + w - if override_header { 390. } else { 183. },
+                    36.,
+                    183.,
+                    42.,
+                ),
                 "Parar leitura",
                 Icon::Stop,
                 PALE,
@@ -891,7 +909,7 @@ impl App {
             ) {
                 self.engine.silence();
             }
-        } else {
+        } else if !override_header {
             icon(
                 ui.painter(),
                 pos2(x + w - 111., 57.),
@@ -1009,9 +1027,11 @@ fn choose(
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.events();
+        self.permission.tick(&self.engine);
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))
             .show(ctx, |ui| self.draw(ui));
+        self.permission.dialog(ctx, &self.engine);
         ctx.request_repaint_after(Duration::from_millis(if self.mode.is_some() {
             33
         } else {

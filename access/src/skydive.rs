@@ -1,5 +1,5 @@
 //! Target only the packaged Skydive app. No global keys or arbitrary window capture.
-use crate::commands::Command;
+use crate::{Action, Response};
 use anyhow::{Context, Result, bail, ensure};
 use std::{path::PathBuf, thread, time::Duration};
 use windows::{
@@ -71,7 +71,7 @@ fn windows_of(class: &str) -> Vec<(HWND, u32)> {
             .collect()
     }
 }
-fn composer() -> Result<Option<(HWND, u32)>> {
+pub(crate) fn composer() -> Result<Option<(HWND, u32)>> {
     let mut found = windows_of(HOST).into_iter().filter(|(w, _)| {
         let mut buf = [0; 64];
         let n = unsafe { GetWindowTextW(*w, &mut buf) };
@@ -108,7 +108,7 @@ pub fn overlay() -> Option<HWND> {
     let first = valid.next()?.0;
     valid.next().is_none().then_some(first)
 }
-fn launch() -> Result<()> {
+pub(crate) fn launch() -> Result<()> {
     let packages = PackageManager::new()?
         .FindPackagesByUserSecurityIdPackageFamilyName(&HSTRING::new(), &HSTRING::from(FAMILY))?;
     for package in packages {
@@ -211,22 +211,29 @@ fn invoke(elem: &IUIAutomationElement) -> Result<()> {
     }
     Ok(())
 }
-const FOCUS: &str =
-    "Não consegui focar a entrada. Confira se os dois apps têm as mesmas permissões.";
-pub fn control(action: Command, active: impl Fn() -> bool) -> Result<&'static str> {
-    ensure!(action != Command::Other && active(), "Ação cancelada.");
-    let wake = action == Command::Wake;
-    let mut target = composer()?;
-    if target.is_none() && wake {
-        launch().context("Abra o Skydive e tente novamente.")?;
-        for _ in 0..40 {
-            thread::sleep(Duration::from_millis(100));
-            target = composer()?;
-            if target.is_some() || !active() {
-                break;
-            }
-        }
-    }
+
+pub(crate) fn probe() -> Result<Response> {
+    let (hwnd, pid) = composer()?.context("Skydive fechado.")?;
+    let uia: IUIAutomation =
+        unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
+    let c = controls(&uia, hwnd, pid)?;
+    Ok(
+        if c.editors.len() == 1 && (c.start.is_some() || c.mute.is_some()) {
+            Response::EditorAndMic
+        } else if c.reveal.is_some() {
+            Response::Compact
+        } else if c.editors.len() == 1 || c.start.is_some() || c.mute.is_some() {
+            Response::Partial
+        } else {
+            Response::Unavailable
+        },
+    )
+}
+
+pub(crate) fn control(action: Action, active: impl Fn() -> bool) -> Result<Response> {
+    ensure!(active(), "Ação cancelada.");
+    let wake = action == Action::Wake;
+    let target = composer()?;
     let (hwnd, pid) = target.context("Abra o Skydive para usar este comando.")?;
     let uia: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)? };
@@ -247,12 +254,15 @@ pub fn control(action: Command, active: impl Fn() -> bool) -> Result<&'static st
         }
     }
     let mut expanded = false;
+    let mut saw_editor = false;
+    let mut saw_focus = false;
+    let mut invoked = false;
     for _ in 0..10 {
         check()?;
         if !wake && !listening(pid)? {
-            return Ok("O Skydive já está sem escutar.");
+            return Ok(Response::AlreadyMuted);
         }
-        let mut c = controls(&uia, hwnd, pid).context(FOCUS)?;
+        let mut c = controls(&uia, hwnd, pid)?;
         if !wake {
             for (other, id) in windows_of(HOST) {
                 if id == pid
@@ -269,18 +279,21 @@ pub fn control(action: Command, active: impl Fn() -> bool) -> Result<&'static st
                 break;
             }
         } else if let [editor] = c.editors.as_slice() {
+            saw_editor = true;
             unsafe {
                 if !editor.CurrentHasKeyboardFocus()?.as_bool() || GetForegroundWindow() != hwnd {
-                    editor.SetFocus().context(FOCUS)?;
+                    let _ = editor.SetFocus();
                 }
                 thread::sleep(Duration::from_millis(60));
                 if editor.CurrentHasKeyboardFocus()?.as_bool() && GetForegroundWindow() == hwnd {
+                    saw_focus = true;
                     if listening(pid)? {
-                        return Ok("Entrada focada. O Skydive já está ouvindo.");
+                        return Ok(Response::Listening);
                     }
                     if let Some(button) = c.start {
                         check()?;
                         invoke(&button)?;
+                        invoked = true;
                         break;
                     }
                 }
@@ -293,31 +306,40 @@ pub fn control(action: Command, active: impl Fn() -> bool) -> Result<&'static st
         }
         thread::sleep(Duration::from_millis(95));
     }
+    if wake && !invoked {
+        return Ok(if !saw_editor {
+            Response::NoEditor
+        } else if !saw_focus {
+            Response::NoFocus
+        } else {
+            Response::NoButton
+        });
+    }
     for _ in 0..14 {
         check()?;
         if listening(pid)? == wake {
             if !wake {
-                return Ok("Skydive silenciado. A escuta local permanece como estava.");
+                return Ok(Response::Muted);
             }
             let fields = controls(&uia, hwnd, pid)?.editors;
             if let [editor] = fields.as_slice() {
                 unsafe {
                     if !editor.CurrentHasKeyboardFocus()?.as_bool() {
-                        editor.SetFocus().context(FOCUS)?;
+                        let _ = editor.SetFocus();
                     }
                     if editor.CurrentHasKeyboardFocus()?.as_bool() && GetForegroundWindow() == hwnd
                     {
-                        return Ok("Entrada focada. O Skydive está ouvindo.");
+                        return Ok(Response::Listening);
                     }
                 }
             }
-            bail!("Microfone ativo, mas o foco não foi confirmado. Clique na entrada do Skydive.")
+            return Ok(Response::ActiveWithoutFocus);
         }
         thread::sleep(Duration::from_millis(85));
     }
-    bail!(if wake {
-        FOCUS
+    Ok(if wake {
+        Response::NoAudio
     } else {
-        "Não confirmei a pausa. Confira o microfone no Skydive."
+        Response::MuteFailed
     })
 }

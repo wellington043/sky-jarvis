@@ -2502,7 +2502,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sky-jarvis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2513,10 +2513,19 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sherpa-onnx",
+ "sky-jarvis-control",
  "unicode-normalization",
  "ureq",
  "windows 0.61.3",
  "zeroize",
+]
+
+[[package]]
+name = "sky-jarvis-control"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "windows 0.61.3",
 ]
 
 [[package]]

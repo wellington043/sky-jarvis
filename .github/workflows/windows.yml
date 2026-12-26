@@ -24,10 +24,13 @@ jobs:
       - name: Formatação
         run: cargo +stable fmt --all -- --check
       - name: Análise estática
-        run: cargo +stable clippy --release --locked --all-targets -- -D warnings
+        run: cargo +stable clippy --workspace --release --locked --all-targets -- -D warnings
       - name: Compilação
         run: cargo +stable build --locked --release
+      - name: Conferir executáveis
+        run: |
+          Get-Item -ErrorAction Stop .\target\release\sky-jarvis.exe, .\target\release\sky-jarvis-access.exe
       - name: Testes sem acesso ao microfone
         run: |
           $env:PATH = "$PWD\target\release;$env:PATH"
-          cargo +stable test --locked --release
+          cargo +stable test --workspace --locked --release
