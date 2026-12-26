@@ -1,0 +1,72 @@
+# Sky Jarvis
+
+Painel de voz para o **Skydive no Windows**. Diga **“Jarvis”** ou **“Ei, Jarvis”** para solicitar o foco da entrada e ligar o microfone do Skydive. Diga **“Parar”** para silenciar o Skydive e continuar aguardando a próxima chamada.
+
+O aplicativo é escrito em Rust, com interface nativa em egui. O reconhecimento usa o Parakeet TDT v3 no computador. Projeto de comunidade independente, em fase experimental.
+
+![Painel do Sky Jarvis com controles separados de escuta e de microfone do Skydive](docs/painel.png)
+
+## Compilar e abrir
+
+Use Windows 11 x64, [Rust estável](https://rustup.rs/) com o alvo padrão MSVC e as ferramentas de compilação do Visual Studio para desenvolvimento em C++ com o Windows SDK. A primeira compilação baixa as dependências e os binários nativos do sherpa-onnx.
+
+```powershell
+git clone https://github.com/wellington043/sky-jarvis.git
+cd sky-jarvis
+cargo build --release --locked
+.\target\release\sky-jarvis.exe
+```
+
+Ao copiar o executável, mantenha ao lado dele as DLLs de sherpa-onnx e ONNX Runtime geradas na mesma pasta. Usar outra versão do runtime pode impedir a inicialização.
+
+## Primeiros passos
+
+1. Em **Visão geral**, clique em **Baixar modelo**. O download de aproximadamente 640 MiB ocorre uma vez. Em **Ajustes**, você pode verificar e reparar os arquivos.
+2. Escolha o microfone em **Ajustes**. Para usar o padrão do sistema, deixe a opção inicial. Se a voz baixa não for detectada, reduza o limiar.
+3. Clique em **Testar chamada**, espere a indicação para falar e diga “Ei, Jarvis”. O resultado mostra a transcrição e o tempo de reconhecimento. O teste funciona sem o Skydive aberto.
+4. Se quiser personalizar a chamada, use **Treinar voz**. O treino é opcional.
+5. Para controlar o Skydive, abra-o no Windows e clique em **Iniciar escuta**. Minimize o painel para usar outro aplicativo. Diga a chamada, faça uma pausa e aguarde a confirmação do microfone antes de ditar a tarefa.
+
+| Comando ou botão | Efeito |
+| --- | --- |
+| “Jarvis” ou “Ei, Jarvis” | Tenta abrir ou focar o Skydive e iniciar a entrada de voz. |
+| “Parar”, “Chega Jarvis” ou “Encerrar Jarvis” | Solicita que o Skydive pare de ouvir. A escuta local continua ativa. |
+| **Silenciar Skydive** | Faz o mesmo pedido sem precisar falar. |
+| **Pausar escuta** | Interrompe a escuta local e a leitura automática. O microfone do Skydive é independente. |
+
+O nome de ativação é configurável. Ao escolher “Luna”, por exemplo, diga “Ei, Luna” ou “Chega Luna”. Use a frase sozinha para evitar ambiguidades. **O Skydive pode ouvir o comando de parada antes de ficar em silêncio.** Use o botão se precisar evitar isso.
+
+## Perfil de voz
+
+![Cinco amostras de voz e teste local no painel](docs/treino.png)
+
+Grave cinco amostras da chamada em ritmos, volumes e entonações diferentes. O progresso é salvo a cada amostra. Use **Desfazer última** para repetir uma gravação ou **Apagar perfil** para excluir o treino local.
+
+O perfil guarda características espectrais e compara sequências acústicas com alinhamento temporal dinâmico (DTW). Para falas curtas, duas amostras semelhantes podem complementar o reconhecimento de texto. O Parakeet mantém os pesos originais. O perfil não autentica quem está falando. Há um perfil salvo por instalação. Gravar com um novo nome substitui o anterior.
+
+## Voz e leitura
+
+A voz padrão usa o sintetizador do Windows com preferência por português do Brasil. Selecione uma voz instalada, ajuste o ritmo e o volume e clique em **Ouvir exemplo**.
+
+A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Por padrão, peça ao Skydive que comece as respostas para leitura com `Voz:`. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
+
+**Fish Audio é opcional.** Para usá-la, configure `FISH_AUDIO_API_KEY` e `FISH_AUDIO_VOICE_ID` no ambiente antes de abrir o programa, selecione **Fish Audio** e use uma voz que tenha autorização para utilizar. A síntese envia ao provedor o texto a ser lido, inclusive a frase do teste de voz. Pode haver cobrança. Se o provedor não responder, o painel avisa e mantém a escolha. A chave e o identificador ficam fora dos arquivos de preferências.
+
+## Privacidade e limites
+
+- A escuta começa pausada. O microfone só é aberto ao iniciar a escuta, o treino ou um teste. O áudio captado é processado em memória.
+- O programa salva as preferências, o perfil acústico e o modelo em `%LOCALAPPDATA%\SkyJarvis\community`. A variável `SKY_JARVIS_HOME` permite escolher um diretório separado. Trate o perfil como dado pessoal.
+- A captura é limitada à janela de respostas identificada do pacote do Skydive. Quadros opacos são rejeitados. Imagens e transcrições não são gravadas em disco pelo painel.
+- Com a voz do Windows, o reconhecimento e a síntese funcionam localmente após a instalação do modelo. O próprio Skydive tem processamento e permissões independentes.
+- A integração usa os controles de acessibilidade do pacote do Windows e verifica a sessão de áudio do processo. Mudanças nos botões, nas permissões ou na política de foco do Windows podem impedir o controle. Prefira iniciar ambos com os privilégios normais do usuário. O painel não instala serviços, não pede elevação e não dispara atalhos globais.
+- Treino e teste local funcionam sem Skydive. A automação, o OCR e a síntese online precisam de validação em cada ambiente.
+
+## Desenvolvimento
+
+Consulte o [guia de contribuição](CONTRIBUTING.md) para ver os módulos, os testes e como reproduzir as capturas do painel.
+
+## Créditos e licença
+
+O projeto se baseia no [Sky Listener](https://github.com/gjoliveira9634/sky-listener/tree/53253cb86b6f0ed92ab441670f805592604a73b7), de gjoliveira9634. O código do Sky Jarvis é distribuído sob a [licença MIT](LICENSE).
+
+O modelo [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) é obtido separadamente na [conversão INT8 para sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tree/ed5d745623472f97cfc2e6c2916ee248798fc5a8). Os pesos, o [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), o [ONNX Runtime](https://github.com/microsoft/onnxruntime), as vozes e os serviços externos seguem as respectivas licenças e termos.

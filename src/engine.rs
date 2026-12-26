@@ -1,0 +1,359 @@
+//! Audio and automation run away from the UI. A generation invalidates in-flight work.
+use crate::{
+    audio::{self, Signature},
+    commands::{Command, classify, clean},
+    model::{self, Recognizer},
+    reader,
+    settings::{Settings, Training},
+    skydive, speech,
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Live,
+    Test,
+    Train,
+}
+pub enum Event {
+    Ready,
+    Done,
+    Sample(Signature, String),
+    Test(String, Command, u128, bool),
+    Status(String),
+    Error(String),
+    Installed(Result<(), String>),
+    Voices(Vec<String>),
+    Devices(Vec<String>),
+}
+#[derive(Default)]
+struct Signals {
+    generation: AtomicU64,
+    voice: AtomicU64,
+    level: AtomicU32,
+    progress: AtomicU32,
+    playing: AtomicBool,
+    control: Mutex<()>,
+    requested: AtomicU64,
+}
+#[derive(Clone)]
+struct Session {
+    id: u64,
+    signals: Arc<Signals>,
+    tx: Sender<(u64, Event)>,
+    speech: mpsc::SyncSender<Utterance>,
+}
+struct Utterance {
+    ticket: u64,
+    text: String,
+    prefs: Settings,
+}
+impl Session {
+    fn active(&self) -> bool {
+        self.signals.generation.load(SeqCst) == self.id
+    }
+    fn send(&self, event: Event) {
+        let _ = self.tx.send((self.id, event));
+    }
+    fn say(&self, text: String, prefs: &Settings) {
+        let ticket = self.signals.voice.load(SeqCst);
+        if self.active()
+            && self
+                .speech
+                .try_send(Utterance {
+                    ticket,
+                    text,
+                    prefs: prefs.clone(),
+                })
+                .is_err()
+        {
+            self.send(Event::Error("A fila de leitura está cheia.".into()));
+        }
+    }
+    fn act(&self, cmd: Command) {
+        if !self.active() {
+            return;
+        }
+        let s = self.clone();
+        // Serialize UI Automation and keep the most recent pending command.
+        // In particular, a stop issued during startup must not be discarded.
+        let ticket = s.signals.requested.fetch_add(1, SeqCst) + 1;
+        s.send(Event::Status(
+            if cmd == Command::Wake {
+                "Focando a entrada do Skydive…"
+            } else {
+                "Silenciando o Skydive…"
+            }
+            .into(),
+        ));
+        thread::spawn(move || {
+            let Ok(_lock) = s.signals.control.lock() else {
+                return;
+            };
+            let current = || s.active() && s.signals.requested.load(SeqCst) == ticket;
+            if !current() {
+                return;
+            }
+            let result = speech::in_apartment(|| skydive::control(cmd, || s.active()));
+            if !current() {
+                return;
+            }
+            s.send(match result {
+                Ok(msg) => Event::Status(msg.into()),
+                Err(e) => Event::Error(e.to_string()),
+            });
+        });
+    }
+}
+pub struct Engine {
+    signals: Arc<Signals>,
+    tx: Sender<(u64, Event)>,
+    rx: Receiver<(u64, Event)>,
+    speech: mpsc::SyncSender<Utterance>,
+    model: Arc<Mutex<Option<Recognizer>>>,
+}
+impl Default for Engine {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        let signals = Arc::new(Signals::default());
+        signals.generation.store(1, SeqCst);
+        let (speech, jobs) = mpsc::sync_channel::<Utterance>(3);
+        let state = signals.clone();
+        let events = tx.clone();
+        thread::spawn(move || {
+            while let Ok(job) = jobs.recv() {
+                if job.ticket != state.voice.load(SeqCst) {
+                    continue;
+                }
+                state.playing.store(true, SeqCst);
+                let result = speech::in_apartment(|| {
+                    speech::play(&job.text, &job.prefs, &state.voice, job.ticket)
+                });
+                if let Err(e) = result
+                    && state.voice.load(SeqCst) == job.ticket
+                {
+                    let _ = events.send((0, Event::Error(e.to_string())));
+                }
+                state.playing.store(false, SeqCst);
+            }
+        });
+        let engine = Self {
+            signals,
+            tx,
+            rx,
+            speech,
+            model: Arc::default(),
+        };
+        engine.refresh();
+        engine
+    }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+impl Engine {
+    fn session(&self) -> Session {
+        Session {
+            id: self.signals.generation.load(SeqCst),
+            signals: self.signals.clone(),
+            tx: self.tx.clone(),
+            speech: self.speech.clone(),
+        }
+    }
+    pub fn refresh(&self) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let _ = tx.send((0, Event::Devices(audio::devices())));
+            let _ = tx.send((
+                0,
+                Event::Voices(speech::in_apartment(speech::voices).unwrap_or_default()),
+            ));
+        });
+    }
+    pub fn poll(&self) -> Option<Event> {
+        while let Ok((id, e)) = self.rx.try_recv() {
+            if id == 0 || self.signals.generation.load(SeqCst) == id {
+                return Some(e);
+            }
+        }
+        None
+    }
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.signals.level.load(SeqCst))
+    }
+    pub fn progress(&self) -> f32 {
+        f32::from_bits(self.signals.progress.load(SeqCst))
+    }
+    pub fn playing(&self) -> bool {
+        self.signals.playing.load(SeqCst)
+    }
+    pub fn silence(&self) {
+        self.signals.voice.fetch_add(1, SeqCst);
+    }
+    pub fn preview(&self, prefs: &Settings) {
+        self.silence();
+        self.session().say(
+            "Olá! A voz está configurada. Tudo pronto para começar.".into(),
+            prefs,
+        );
+    }
+    pub fn mute(&self) {
+        self.session().act(Command::Mute);
+    }
+    pub fn stop(&self) {
+        self.signals.generation.fetch_add(1, SeqCst);
+        self.silence();
+        self.signals.level.store(0, SeqCst);
+    }
+    pub fn install(&self) {
+        self.signals.progress.store(0, SeqCst);
+        let s = self.session();
+        thread::spawn(move || {
+            let result = model::install(|pct| s.signals.progress.store(pct.to_bits(), SeqCst));
+            let _ =
+                s.tx.send((0, Event::Installed(result.map_err(|e| e.to_string()))));
+        });
+    }
+    pub fn start(&self, mode: Mode, prefs: Settings, training: Training) {
+        self.stop();
+        let s = self.session();
+        let model = self.model.clone();
+        thread::spawn(move || {
+            let result = listen(&s, mode, prefs, training, model);
+            if let Err(err) = result {
+                s.send(Event::Error(err.to_string()));
+            }
+            s.send(Event::Done);
+        });
+    }
+}
+
+pub fn detect(text: &str, clip: &[f32], prefs: &Settings, training: &Training) -> (Command, bool) {
+    let cmd = classify(text, &prefs.wake);
+    if cmd != Command::Other || training.name != prefs.wake || training.samples.len() != 5 {
+        return (cmd, false);
+    }
+    let normalized = clean(text);
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let short = words.len() <= 1 || (words.len() == 2 && matches!(words[0], "ei" | "oi" | "hey"));
+    if short
+        && !matches!(
+            normalized.as_str(),
+            "nao" | "pare" | "chega" | "parou" | "para" | "silencio" | "cancelar"
+        )
+        && audio::signature(clip).is_some_and(|sig| audio::similar(&sig, &training.samples))
+    {
+        return (Command::Wake, true);
+    }
+    (cmd, false)
+}
+
+fn listen(
+    s: &Session,
+    mode: Mode,
+    prefs: Settings,
+    training: Training,
+    cache: Arc<Mutex<Option<Recognizer>>>,
+) -> Result<()> {
+    let mut model = cache
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Reinicie o aplicativo para recarregar o modelo."))?;
+    if !s.active() {
+        return Ok(());
+    }
+    if model.is_none() {
+        *model = Some(Recognizer::load()?);
+    }
+    let model = model.as_ref().unwrap();
+    if !s.active() {
+        return Ok(());
+    }
+    let (tx, rx) = mpsc::sync_channel(100);
+    let _stream = audio::open(&prefs.device, tx)
+        .context("Não consegui abrir o microfone. Confira as permissões do Windows.")?;
+    s.send(Event::Ready);
+    if prefs.read && mode == Mode::Live {
+        let worker = s.clone();
+        let config = prefs.clone();
+        thread::spawn(move || {
+            let result = speech::in_apartment(|| {
+                reader::watch(
+                    config.marked,
+                    || worker.active(),
+                    |text| worker.say(text, &config),
+                )
+            });
+            if let Err(e) = result {
+                worker.send(Event::Error(format!("Leitura indisponível. {e}")));
+            }
+        });
+    }
+    let mut detector = audio::Segmenter::new(prefs.sensitivity);
+    let begin = Instant::now();
+    let mut echo_until = begin;
+    let mut last_frame = begin;
+    while s.active() {
+        ensure!(
+            mode == Mode::Live || begin.elapsed() < Duration::from_secs(9),
+            "Não detectei uma frase. Confira o microfone e o limiar em Ajustes."
+        );
+        let frame = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(frame) if !frame.is_empty() => frame,
+            Err(mpsc::RecvTimeoutError::Timeout)
+                if last_frame.elapsed() < Duration::from_secs(3) =>
+            {
+                continue;
+            }
+            _ => bail!("O microfone parou de enviar áudio."),
+        };
+        last_frame = Instant::now();
+        s.signals.level.store(audio::rms(&frame).to_bits(), SeqCst);
+        if s.signals.playing.load(SeqCst) {
+            echo_until = Instant::now() + Duration::from_millis(700);
+        }
+        let Some(clip) = detector.push(&frame) else {
+            continue;
+        };
+        let start = Instant::now();
+        let text = model.recognize(&clip);
+        if !s.active() {
+            break;
+        }
+        if mode == Mode::Train {
+            let sig = audio::signature(&clip)
+                .context("Fala curta ou longa demais. Repita só a chamada.")?;
+            ensure!(
+                classify(&text, &prefs.wake) != Command::Mute,
+                "Use a chamada para treinar, sem o comando de parada."
+            );
+            s.send(Event::Sample(sig, text));
+            break;
+        }
+        let (cmd, acoustic) = detect(&text, &clip, &prefs, &training);
+        if mode == Mode::Test {
+            s.send(Event::Test(
+                text,
+                cmd,
+                start.elapsed().as_millis(),
+                acoustic,
+            ));
+            break;
+        }
+        match cmd.allowed(mode == Mode::Live, start < echo_until) {
+            Command::Other => {}
+            action => s.act(action),
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,33 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust estável
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Formatação
+        run: cargo +stable fmt --all -- --check
+      - name: Análise estática
+        run: cargo +stable clippy --release --locked --all-targets -- -D warnings
+      - name: Compilação
+        run: cargo +stable build --locked --release
+      - name: Testes sem acesso ao microfone
+        run: |
+          $env:PATH = "$PWD\target\release;$env:PATH"
+          cargo +stable test --locked --release
