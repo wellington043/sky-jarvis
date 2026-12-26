@@ -26,6 +26,7 @@ pub enum Mode {
 }
 pub enum Event {
     Reading(reader::State),
+    Voice(speech::Stage),
     Access(skydive::Access),
     AccessResult(Result<&'static str, String>),
     Ready,
@@ -45,6 +46,8 @@ struct Signals {
     level: AtomicU32,
     progress: AtomicU32,
     playing: AtomicBool,
+    audible: AtomicBool,
+    recovery: Mutex<Option<Recovery>>,
     bridge: skydive::Bridge,
     control: Mutex<()>,
     requested: AtomicU64,
@@ -56,10 +59,26 @@ struct Session {
     tx: Sender<(u64, Event)>,
     speech: mpsc::SyncSender<Utterance>,
 }
+// Retain only the most recent failed online passage, in RAM, for manual replay.
+struct Recovery {
+    job: Utterance,
+    error: String,
+    at: Instant,
+}
+impl Recovery {
+    fn valid(&self, ticket: u64) -> bool {
+        self.job.ticket == ticket && self.at.elapsed() < Duration::from_secs(90)
+    }
+}
 struct Utterance {
     ticket: u64,
     text: String,
     prefs: Settings,
+}
+impl Drop for Utterance {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.text);
+    }
 }
 impl Session {
     fn active(&self) -> bool {
@@ -144,17 +163,37 @@ impl Default for Engine {
                 if job.ticket != state.voice.load(SeqCst) {
                     continue;
                 }
+                state.recovery.lock().unwrap().take();
                 state.playing.store(true, SeqCst);
                 let result = speech::in_apartment(|| {
-                    speech::play(&job.text, &job.prefs, &state.voice, job.ticket)
+                    speech::play(&job.text, &job.prefs, &state.voice, job.ticket, |stage| {
+                        if state.voice.load(SeqCst) == job.ticket {
+                            state.audible.store(stage == speech::Stage::Playing, SeqCst);
+                            let _ = events.send((0, Event::Voice(stage)));
+                        }
+                    })
                 });
-                if let Err(e) = result
-                    && state.voice.load(SeqCst) == job.ticket
-                {
-                    let _ = events.send((0, Event::Reading(reader::State::Failure)));
-                    let _ = events.send((0, Event::Error(e.to_string())));
-                }
+                state.audible.store(false, SeqCst);
                 state.playing.store(false, SeqCst);
+                if state.voice.load(SeqCst) == job.ticket {
+                    match result {
+                        Ok(()) => {
+                            let _ = events.send((0, Event::Voice(speech::Stage::Complete)));
+                        }
+                        Err(e) => {
+                            let message = e.to_string();
+                            if job.prefs.online {
+                                *state.recovery.lock().unwrap() = Some(Recovery {
+                                    job,
+                                    error: message.clone(),
+                                    at: Instant::now(),
+                                });
+                            }
+                            let _ = events.send((0, Event::Reading(reader::State::Failure)));
+                            let _ = events.send((0, Event::Error(message)));
+                        }
+                    }
+                }
             }
         });
         let engine = Self {
@@ -235,8 +274,38 @@ impl Engine {
     pub fn playing(&self) -> bool {
         self.signals.playing.load(SeqCst)
     }
+    pub fn failure(&self) -> Option<String> {
+        let mut slot = self.signals.recovery.lock().unwrap();
+        let stored = slot.as_ref()?;
+        if stored.valid(self.signals.voice.load(SeqCst)) {
+            return Some(stored.error.clone());
+        }
+        slot.take();
+        None
+    }
+    pub fn forget(&self) {
+        self.signals.recovery.lock().unwrap().take();
+    }
+    pub fn replay(&self, local: bool) {
+        let Some(failed) = self.signals.recovery.lock().unwrap().take() else {
+            return;
+        };
+        if !failed.valid(self.signals.voice.load(SeqCst)) {
+            return;
+        }
+        let mut job = failed.job;
+        if local {
+            job.prefs.online = false;
+        }
+        if self.speech.try_send(job).is_err() {
+            let _ = self
+                .tx
+                .send((0, Event::Error("A fila de leitura está cheia.".into())));
+        }
+    }
     pub fn silence(&self) {
         self.signals.voice.fetch_add(1, SeqCst);
+        self.forget();
     }
     pub fn preview(&self, prefs: &Settings) {
         self.silence();
@@ -358,7 +427,7 @@ fn listen(
         };
         last_frame = Instant::now();
         s.signals.level.store(audio::rms(&frame).to_bits(), SeqCst);
-        if s.signals.playing.load(SeqCst) {
+        if s.signals.audible.load(SeqCst) {
             echo_until = Instant::now() + Duration::from_millis(700);
         }
         let Some(clip) = detector.push(&frame) else {
@@ -395,4 +464,66 @@ fn listen(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn replay_is_one_time_and_respects_the_chosen_route() {
+        let (tx, rx) = mpsc::channel();
+        let (speech, jobs) = mpsc::sync_channel(2);
+        let engine = Engine {
+            signals: Arc::default(),
+            tx,
+            rx,
+            speech,
+            model: Arc::default(),
+        };
+        let settings = Settings {
+            online: true,
+            ..Default::default()
+        };
+        let add = || {
+            *engine.signals.recovery.lock().unwrap() = Some(Recovery {
+                at: Instant::now(),
+                job: Utterance {
+                    ticket: 0,
+                    text: "Resposta simulada".into(),
+                    prefs: settings.clone(),
+                },
+                error: "Falha simulada".into(),
+            });
+        };
+        for local in [true, false] {
+            add();
+            assert!(engine.failure().is_some());
+            engine.replay(local);
+            engine.replay(local);
+            let job = jobs.try_recv().unwrap();
+            assert_eq!(job.prefs.online, !local);
+            assert_eq!(job.text, "Resposta simulada");
+            assert!(settings.online && jobs.try_recv().is_err());
+        }
+        add();
+        engine.silence();
+        engine.replay(false);
+        assert!(jobs.try_recv().is_err() && engine.failure().is_none());
+    }
+    #[test]
+    fn recovery_expires_and_is_bound_to_the_active_voice_ticket() {
+        let mut failed = Recovery {
+            job: Utterance {
+                ticket: 7,
+                text: "Texto de teste".into(),
+                prefs: Settings::default(),
+            },
+            at: Instant::now(),
+            error: "Falha".into(),
+        };
+        assert!(failed.valid(7));
+        assert!(!failed.valid(8));
+        failed.at -= Duration::from_secs(91);
+        assert!(!failed.valid(7));
+    }
 }

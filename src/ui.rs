@@ -1,6 +1,7 @@
 use crate::paint::*;
 use eframe::egui::*;
 use sky_jarvis::reader::State as Reading;
+use sky_jarvis::speech::Stage;
 use sky_jarvis::{
     commands::Command,
     engine::{Engine, Event, Mode},
@@ -31,6 +32,8 @@ const PAGES: [(&str, &str, Icon); 4] = [
 pub struct App {
     engine: Engine,
     reading: Reading,
+    voice_stage: Stage,
+    voice_since: Instant,
     reading_updated: Instant,
     permission: crate::permission::Permission,
     fish: crate::fish_form::Form,
@@ -70,6 +73,8 @@ impl App {
         Self {
             engine: Engine::default(),
             reading: Reading::default(),
+            voice_stage: Stage::Complete,
+            voice_since: Instant::now(),
             reading_updated: Instant::now(),
             permission: crate::permission::Permission::new(),
             fish: crate::fish_form::Form::new(),
@@ -97,6 +102,15 @@ impl App {
     fn events(&mut self) {
         while let Some(e) = self.engine.poll() {
             match e {
+                Event::Voice(stage) => {
+                    self.voice_stage = stage;
+                    self.voice_since = Instant::now();
+                    if stage == Stage::Complete {
+                        self.reading = Reading::Sent;
+                        self.reading_updated = Instant::now();
+                        self.message("Leitura concluída.", false);
+                    }
+                }
                 Event::Reading(state) => {
                     if !matches!(state, Reading::WaitingWindow | Reading::WaitingText)
                         || !matches!(
@@ -265,11 +279,45 @@ impl App {
             icon(ui.painter(), pos2(43., y + 22.), *glyph, 21., color);
             title(ui, 66., y + 22., label, 16., color);
         }
-        if self.settings.read {
-            let (label, hint, col) = if self.mode != Some(Mode::Live) || !self.ready {
-                ("Leitura pausada", "Inicie a escuta", MUTED)
+        let recovery = self.engine.failure().is_some();
+        if recovery {
+            let y = height - 329.;
+            if button(
+                ui,
+                r(16., y, 190., 37.),
+                "Tentar novamente",
+                Icon::Play,
+                ACCENT,
+                WHITE,
+            ) {
+                self.engine.replay(false);
+                self.message("Reenviando o trecho à Fish Audio…", false);
+            }
+            if button(
+                ui,
+                r(16., y + 43., 190., 37.),
+                "Ler no Windows",
+                Icon::Sound,
+                PALE,
+                ACCENT,
+            ) {
+                self.engine.replay(true);
+                self.message("Usando a voz do Windows apenas para este trecho.", false);
+            }
+        }
+        if self.settings.read || self.engine.playing() || recovery {
+            let elapsed = format!("Aguardando há {} s", self.voice_since.elapsed().as_secs());
+            let (label, hint, col) = if recovery {
+                ("Falha de leitura", "Trecho disponível", RED)
             } else if self.engine.playing() {
-                ("Voz em atividade", "Gerando ou lendo", GREEN)
+                match self.voice_stage {
+                    Stage::Contacting => ("Fish Audio", elapsed.as_str(), ACCENT),
+                    Stage::Retrying => ("2ª tentativa", elapsed.as_str(), ACCENT),
+                    Stage::Playing => ("Reproduzindo", "Saída do Windows", GREEN),
+                    Stage::Complete => ("Preparando voz", "Aguarde", ACCENT),
+                }
+            } else if self.mode != Some(Mode::Live) || !self.ready {
+                ("Leitura pausada", "Inicie a escuta", MUTED)
             } else {
                 let state = if matches!(
                     self.reading,
@@ -286,7 +334,7 @@ impl App {
                     Reading::MissingPrefix => ("Sem leitura", "Faltou o prefixo Voz:", RED),
                     Reading::Sensitive => ("Fala bloqueada", "Dados sensíveis", RED),
                     Reading::Recognized => ("Texto detectado", "Conferindo resposta", ACCENT),
-                    Reading::Sent => ("Texto processado", "Enviado à voz", GREEN),
+                    Reading::Sent => ("Texto processado", "Leitura de voz", GREEN),
                     Reading::Failure => ("Leitura falhou", "Veja o aviso abaixo", RED),
                 }
             };
@@ -811,7 +859,10 @@ impl App {
             MUTED,
         );
         match notice {
-            Some(Ok(msg)) => self.message(msg, false),
+            Some(Ok(msg)) => {
+                self.engine.forget();
+                self.message(msg, false)
+            }
             Some(Err(msg)) => self.message(msg, true),
             None => {}
         }
@@ -1003,14 +1054,28 @@ impl App {
             }
         }
         if self.settings != before {
+            self.engine.forget();
             if let Err(e) = self.settings.save() {
                 self.message(e.to_string(), true)
             } else {
                 self.message("Preferências salvas neste computador.", false);
             }
         }
-        let color = if self.error { RED } else { MUTED };
-        let msg = if self.downloading {
+        let failure = self.engine.failure();
+        let color = if failure.is_some() || self.error && !self.engine.playing() {
+            RED
+        } else {
+            MUTED
+        };
+        let msg = if let Some(error) = failure {
+            error
+        } else if self.engine.playing() && self.voice_stage == Stage::Retrying {
+            "A Fish Audio não respondeu na primeira tentativa. Tentando com a mesma voz…".into()
+        } else if self.engine.playing() && self.voice_stage == Stage::Contacting {
+            "Aguardando o primeiro trecho de áudio da Fish Audio…".into()
+        } else if self.engine.playing() && self.voice_stage == Stage::Playing {
+            "Reproduzindo a resposta…".into()
+        } else if self.downloading {
             format!(
                 "Preparando o modelo   ·   {:.0}%",
                 self.engine.progress() * 100.

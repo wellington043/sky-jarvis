@@ -157,42 +157,230 @@ fn dpapi(bytes: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
         Ok(copy)
     }
 }
-pub(crate) fn synthesize(text: &str) -> Result<Box<dyn Read + Send + Sync>> {
-    let c = match read(&settings::home().join(FILE))? {
-        Some(saved) => saved,
-        None => from_env()?,
-    };
-    let header = Zeroizing::new(format!("Bearer {}", c.key.as_str()));
-    let response = crate::model::https()?
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+type Audio = Box<dyn Read + Send + Sync>;
+#[derive(Clone, Copy)]
+enum Problem {
+    Timeout,
+    Dns,
+    Connect,
+    Io,
+    Http(u16),
+    Content,
+    Empty,
+    Proxy,
+}
+impl Problem {
+    fn from_io(error: &std::io::Error) -> Self {
+        use std::io::ErrorKind::*;
+        match error.kind() {
+            TimedOut | WouldBlock => Self::Timeout,
+            ConnectionAborted | ConnectionRefused | ConnectionReset | BrokenPipe | NotConnected => {
+                Self::Connect
+            }
+            _ => Self::Io,
+        }
+    }
+    fn from_http(error: ureq::Error) -> Self {
+        use std::error::Error;
+        match error {
+            ureq::Error::Status(code, _) => Self::Http(code),
+            ureq::Error::Transport(error) => match error.kind() {
+                ureq::ErrorKind::Dns => Self::Dns,
+                ureq::ErrorKind::ProxyConnect
+                | ureq::ErrorKind::ProxyUnauthorized
+                | ureq::ErrorKind::InvalidProxyUrl => Self::Proxy,
+                _ => error
+                    .source()
+                    .and_then(|s| s.downcast_ref::<std::io::Error>())
+                    .map(Self::from_io)
+                    .unwrap_or(Self::Connect),
+            },
+        }
+    }
+    fn transient(self) -> bool {
+        matches!(
+            self,
+            Self::Timeout
+                | Self::Connect
+                | Self::Io
+                | Self::Empty
+                | Self::Http(408 | 500 | 502 | 503 | 504)
+        )
+    }
+    fn message(self) -> String {
+        let detail = match self {
+            Self::Timeout => "A Fish Audio não enviou áudio a tempo.",
+            Self::Dns => "Não foi possível localizar api.fish.audio. Verifique o DNS.",
+            Self::Proxy => "O proxy bloqueou o acesso à Fish Audio.",
+            Self::Connect => "Não foi possível estabelecer ou manter a conexão com a Fish Audio.",
+            Self::Io => "A conexão com a Fish Audio foi interrompida.",
+            Self::Content => "A Fish Audio retornou um formato de áudio inesperado.",
+            Self::Empty => "A Fish Audio devolveu áudio vazio.",
+            Self::Http(401 | 403) => "Confira a chave e o acesso à voz.",
+            Self::Http(402) => "Confira o saldo da conta.",
+            Self::Http(400 | 404 | 422) => "Confira o ID da voz e o modelo.",
+            Self::Http(429) => "Limite de uso atingido. Aguarde antes de tentar novamente.",
+            Self::Http(413) => "Texto longo demais para o modelo.",
+            Self::Http(500..=599) => "O serviço está temporariamente indisponível.",
+            Self::Http(_) => "O serviço recusou a solicitação.",
+        };
+        if let Self::Http(code) = self {
+            format!("Fish Audio · HTTP {code}. {detail}")
+        } else {
+            detail.into()
+        }
+    }
+}
+
+fn request(
+    credentials: &Credentials,
+    text: &str,
+    attempt: u32,
+) -> std::result::Result<Audio, Problem> {
+    let header = Zeroizing::new(format!("Bearer {}", credentials.key.as_str()));
+    let client = crate::model::https()
+        .map_err(|_| Problem::Connect)?
         .redirects(0)
-        .timeout_read(Duration::from_secs(10))
-        .build()
+        .timeout_connect(Duration::from_secs(6))
+        .timeout_write(Duration::from_secs(6))
+        .timeout_read(Duration::from_secs(if attempt == 1 { 6 } else { 18 }))
+        .build();
+    let response = client
         .post("https://api.fish.audio/v1/tts")
         .set("model", "s3-pro-free")
         .set("Authorization", &header)
         .set("Content-Type", "application/json")
         .set("Accept", "audio/pcm")
-        .send_string(&c.request(text).to_string())
-        .map_err(|err| {
-            anyhow::anyhow!(match err {
-                ureq::Error::Status(401 | 403, _) =>
-                    "A Fish Audio recusou a chave ou a permissão da conta.",
-                ureq::Error::Status(402, _) => "Confira o saldo da conta Fish Audio.",
-                ureq::Error::Status(400 | 404 | 422, _) =>
-                    "A Fish Audio recusou a solicitação. Confira o ID da voz.",
-                ureq::Error::Status(429, _) =>
-                    "Limite de solicitações da Fish Audio atingido. Tente mais tarde.",
-                _ => "Falha na comunicação com a Fish Audio. Confira sua conexão.",
-            })
-        })?;
-    ensure!(
-        matches!(
-            response.content_type(),
-            "audio/pcm" | "audio/x-pcm" | "audio/raw" | "application/octet-stream"
-        ),
-        "A Fish Audio não retornou PCM."
-    );
+        .send_string(&credentials.request(text).to_string())
+        .map_err(Problem::from_http)?;
+    if response.status() != 200 {
+        return Err(Problem::Http(response.status()));
+    }
+    if !matches!(
+        response.content_type(),
+        "audio/pcm" | "audio/x-pcm" | "audio/raw" | "application/octet-stream"
+    ) {
+        return Err(Problem::Content);
+    }
     Ok(response.into_reader())
+}
+
+pub(crate) enum Packet {
+    Retry,
+    Pcm(Vec<f32>),
+    End(Result<()>),
+}
+
+// The second attempt is only valid before we hand off the first PCM sample.
+// An interrupted stream is never replayed over audio already heard.
+fn transfer(
+    mut open: impl FnMut(u32) -> std::result::Result<Audio, Problem>,
+    mut send: impl FnMut(Packet) -> bool,
+    live: impl Fn() -> bool,
+    delay: impl Fn(),
+) -> Result<()> {
+    for attempt in 1..=2 {
+        if !live() {
+            return Ok(());
+        }
+        let mut started = false;
+        let failure = match open(attempt) {
+            Err(e) => e,
+            Ok(mut source) => {
+                let mut buf = [0; 8192];
+                let (mut carry, mut total) = (0, 0);
+                loop {
+                    if !live() {
+                        return Ok(());
+                    }
+                    match source.read(&mut buf[carry..]) {
+                        Ok(0) if !started => break Problem::Empty,
+                        Ok(0) if carry != 0 => break Problem::Io,
+                        Ok(0) => return Ok(()),
+                        Err(e) => break Problem::from_io(&e),
+                        Ok(n) => {
+                            total += n;
+                            ensure!(total <= 6_000_000, "Resposta de áudio excedeu o limite.");
+                            let end = n + carry;
+                            let samples: Vec<_> = buf[..end]
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .map(|b| i16::from_le_bytes(*b) as f32 / 32768.)
+                                .collect();
+                            carry = end % 2;
+                            if carry == 1 {
+                                buf[0] = buf[end - 1];
+                            }
+                            if !samples.is_empty() {
+                                if !live() || !send(Packet::Pcm(samples)) {
+                                    return Ok(());
+                                }
+                                started = true;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if !live() {
+            return Ok(());
+        }
+        if started {
+            bail!("A transmissão da Fish Audio parou durante a leitura. O trecho não foi repetido.")
+        }
+        if attempt == 2 || !failure.transient() {
+            let suffix = if attempt == 2 {
+                " Duas tentativas realizadas."
+            } else {
+                ""
+            };
+            bail!("{}{suffix}", failure.message());
+        }
+        if !send(Packet::Retry) {
+            return Ok(());
+        }
+        delay();
+    }
+    Ok(())
+}
+
+pub(crate) struct Stream {
+    pub packets: mpsc::Receiver<Packet>,
+    live: Arc<AtomicBool>,
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.live.store(false, Ordering::Release);
+    }
+}
+
+pub(crate) fn stream(text: &str) -> Result<Stream> {
+    let credentials = match read(&settings::home().join(FILE))? {
+        Some(saved) => saved,
+        None => from_env()?,
+    };
+    let (tx, packets) = mpsc::sync_channel(6);
+    let live = Arc::new(AtomicBool::new(true));
+    let running = live.clone();
+    let text = text.to_owned();
+    std::thread::Builder::new()
+        .name("fish-stream".into())
+        .spawn(move || {
+            let result = transfer(
+                |n| request(&credentials, &text, n),
+                |packet| tx.send(packet).is_ok(),
+                || running.load(Ordering::Acquire),
+                || std::thread::sleep(Duration::from_millis(350)),
+            );
+            let _ = tx.send(Packet::End(result));
+        })?;
+    Ok(Stream { packets, live })
 }
 
 #[cfg(test)]
@@ -244,5 +432,111 @@ mod tests {
         assert!(Credentials::new("example", "https://example.com/voice").is_err());
         assert!(Credentials::new("  ", "voice").is_err());
         Ok(())
+    }
+}
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::io::{self, Cursor};
+    fn run<F>(open: F) -> (Vec<Packet>, Result<()>)
+    where
+        F: FnMut(u32) -> std::result::Result<Audio, Problem>,
+    {
+        let mut sent = vec![];
+        let result = transfer(
+            open,
+            |p| {
+                sent.push(p);
+                true
+            },
+            || true,
+            || {},
+        );
+        (sent, result)
+    }
+    #[test]
+    fn first_byte_timeout_retries_once_and_keeps_odd_bytes() {
+        let (packets, result) = run(|attempt| {
+            if attempt == 1 {
+                return Err(Problem::Timeout);
+            }
+            Ok(Box::new(
+                Cursor::new(vec![0u8]).chain(Cursor::new(vec![64, 0, 128])),
+            ))
+        });
+        result.unwrap();
+        assert!(matches!(packets.first(), Some(Packet::Retry)));
+        let audio: Vec<_> = packets
+            .iter()
+            .filter_map(|p| {
+                if let Packet::Pcm(v) = p {
+                    Some(v.as_slice())
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(audio, vec![0.5, -1.0]);
+    }
+    #[test]
+    fn no_duplicate_audio_when_stream_breaks() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        let mut count = 0;
+        let (p, result) = run(|_| {
+            count += 1;
+            Ok(Box::new(Cursor::new(vec![0, 65]).chain(Broken)))
+        });
+        assert!(result.is_err());
+        assert_eq!(count, 1);
+        assert_eq!(p.len(), 1);
+        assert!(matches!(p.first(), Some(Packet::Pcm(_))));
+    }
+    #[test]
+    fn retry_budget_and_permanent_errors() {
+        for (issue, expected) in [
+            (Problem::Timeout, 2),
+            (Problem::Http(503), 2),
+            (Problem::Http(401), 1),
+            (Problem::Http(429), 1),
+            (Problem::Http(400), 1),
+            (Problem::Http(402), 1),
+            (Problem::Http(403), 1),
+        ] {
+            let mut count = 0;
+            let (_, r) = run(|_| {
+                count += 1;
+                Err(issue)
+            });
+            assert!(r.is_err());
+            assert_eq!(count, expected);
+        }
+    }
+    #[test]
+    fn cancelling_a_retry_prevents_a_new_request() {
+        let live = std::cell::Cell::new(true);
+        let mut count = 0;
+        transfer(
+            |_| {
+                count += 1;
+                Err(Problem::Timeout)
+            },
+            |_| true,
+            || live.get(),
+            || live.set(false),
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+    }
+    #[test]
+    fn distinguishes_timeout_from_generic_io() {
+        let err = ureq::Error::from(io::Error::from(io::ErrorKind::TimedOut));
+        assert!(matches!(Problem::from_http(err), Problem::Timeout));
     }
 }

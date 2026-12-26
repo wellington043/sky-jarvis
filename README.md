@@ -84,6 +84,19 @@ A configuração do painel tem prioridade sobre as variáveis de ambiente `FISH_
 
 A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exemplo. Pode haver cobrança. O aplicativo informa falhas e mantém o provedor selecionado.
 
+### Se a Fish Audio demorar ou falhar
+
+A barra lateral mostra o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
+
+Se a transmissão cair depois de começar, o Sky Jarvis evita repetir a frase automaticamente. Uma recusa por chave, saldo ou limite de requisições também interrompe as tentativas automáticas. Confira o aviso no rodapé.
+
+Após uma falha online, o último trecho fica em memória por até 90 segundos, até a próxima leitura ou até você pausar a escuta. Você pode escolher uma das ações na barra lateral.
+
+- **Tentar novamente** envia o trecho inteiro de novo à Fish Audio.
+- **Ler no Windows** usa a voz local apenas nesse trecho e mantém sua preferência para a próxima resposta.
+
+Se parte do áudio já tocou, os dois botões recomeçam o trecho. **Parar leitura** interrompe a reprodução ou a espera local. Um pedido que já chegou ao provedor ainda pode ser processado por ele.
+
 ## Privacidade e limites
 
 - A escuta começa pausada. O microfone só é aberto ao iniciar a escuta, o treino ou um teste. O áudio captado é processado em memória.

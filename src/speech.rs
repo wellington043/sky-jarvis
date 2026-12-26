@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use cpal::{FromSample, SizedSample, traits::*};
 use std::{
     collections::VecDeque,
-    io::Read,
+    sync::mpsc::RecvTimeoutError,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -128,7 +128,20 @@ fn output<T: SizedSample + FromSample<f32>>(
         None,
     )?)
 }
-pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Contacting,
+    Retrying,
+    Playing,
+    Complete,
+}
+pub fn play(
+    text: &str,
+    prefs: &Settings,
+    cancel: &AtomicU64,
+    ticket: u64,
+    status: impl Fn(Stage),
+) -> Result<()> {
     let current = || cancel.load(Ordering::Acquire) == ticket;
     if !current() {
         return Ok(());
@@ -137,11 +150,10 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
         prefs.volume > 0,
         "O volume do Sky Jarvis está em zero. Aumente em Voz e leitura."
     );
-    let (samples, rate, source) = if prefs.online {
-        (vec![], 24000, Some(crate::fish::synthesize(text)?))
+    let (samples, rate) = if prefs.online {
+        (vec![], 24000)
     } else {
-        let (audio, hz) = local_pcm(text, prefs)?;
-        (audio, hz, None)
+        local_pcm(text, prefs)?
     };
     if !current() {
         return Ok(());
@@ -182,33 +194,40 @@ pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Re
         _ => bail!("A saída de som não aceita esse formato."),
     };
     stream.play()?;
-    if let Some(mut input) = source {
-        let mut buf = [0; 8192];
-        let mut offset = 0;
-        let mut total = 0;
+    if prefs.online {
+        use crate::fish::Packet;
+        if !current() {
+            return Ok(());
+        }
+        status(Stage::Contacting);
+        let network = crate::fish::stream(text)?;
+        let mut received = false;
+        let start = Instant::now();
         while current() {
             ensure!(healthy(), "O Windows interrompeu a saída de áudio.");
-            let n = input.read(&mut buf[offset..])?;
-            if n == 0 {
-                break;
-            }
-            total += n;
-            ensure!(total <= 6_000_000, "Resposta de áudio excedeu o limite.");
-            let end = offset + n;
-            queue.lock().unwrap().extend(
-                buf[..end]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.),
+            ensure!(
+                start.elapsed() < Duration::from_secs(130),
+                "A transmissão de voz excedeu o tempo máximo."
             );
-            offset = end % 2;
-            buf[0] = buf[end - 1];
+            match network.packets.recv_timeout(Duration::from_millis(40)) {
+                Ok(Packet::Retry) => status(Stage::Retrying),
+                Ok(Packet::Pcm(chunk)) => {
+                    queue.lock().unwrap().extend(chunk);
+                    if !received {
+                        status(Stage::Playing);
+                        received = true;
+                    }
+                }
+                Ok(Packet::End(result)) => {
+                    result?;
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => bail!("A conexão de voz foi encerrada."),
+            }
         }
-        ensure!(
-            !current() || total >= 2,
-            "A Fish Audio devolveu áudio vazio."
-        );
+    } else {
+        status(Stage::Playing);
     }
     let timeout = Instant::now() + Duration::from_secs(130);
     while current() && !queue.lock().unwrap().is_empty() {
