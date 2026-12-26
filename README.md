@@ -14,6 +14,39 @@ Você pode consultar **Voz e leitura** e **Ajustes** enquanto a escuta está ati
 
 A interface usa uma implementação própria em Rust e egui inspirada nos [componentes do Liquid Glass UI](https://liquidglass.onemorethink.dev/docs). O cenário é gerado localmente. O efeito de vidro usa a textura desse cenário, sem capturar o desktop.
 
+## Consultas diretas
+
+![Clima, cotações e comportamento do microfone na aba Consultas](docs/consultas.png)
+
+Em **Consultas**, digite o nome de um município do Brasil, clique em **Buscar** e confirme a cidade e o estado. A previsão de hoje aparece após a seleção. Para trocar de município ou alterar os controles de voz, pause a escuta. Os botões **Hoje**, **Amanhã**, **Dólar**, **Euro** e **Bitcoin** funcionam sem iniciar o reconhecimento de voz ou autorizar o controle do Skydive. Clique em **Ouvir** para reproduzir o resultado com a voz configurada.
+
+Com a escuta local ativa, diga a chamada e a pergunta na mesma frase. Uma pausa longa após a chamada abre o Skydive. As consultas reconhecidas diretamente dispensam a abertura do navegador e do Skydive. Se o microfone do próprio Skydive já estiver ativo, ele também poderá ouvir o que for dito.
+
+| Diga | Resposta |
+| --- | --- |
+| “Jarvis, como está o tempo hoje?” | Temperatura, condições atuais, mínima, máxima e chance de chuva |
+| “Jarvis, vai chover amanhã?” | Previsão para o dia seguinte na cidade salva |
+| “Jarvis, quanto está o dólar?” | Última cotação de compra em reais com data e hora |
+| “Jarvis, cotação do euro” ou “Jarvis, quanto vale o bitcoin?” | Cotação de compra do ativo escolhido em reais |
+
+O interruptor **Responder por voz** controla a reprodução automática para perguntas feitas por voz. Os resultados ficam na aba **Consultas**. A leitura do texto do Skydive tem um controle separado em **Voz e leitura**. Se a voz selecionada for da Fish Audio, o texto lido é enviado ao serviço e pode consumir créditos. **Testar chamada** reconhece a intenção sem consultar os serviços.
+
+O [Open-Meteo](https://open-meteo.com/en/docs) recebe o nome do município na busca e as coordenadas na previsão. A [AwesomeAPI](https://docs.awesomeapi.com.br/api-de-moedas) recebe os pares de moedas. Esses serviços não recebem o áudio ou a transcrição. O painel reutiliza as previsões por até 15 minutos e as cotações por até um minuto nas consultas por voz. Os botões solicitam uma nova consulta. O horário exibido é o informado pelo provedor e pode corresponder a uma data anterior.
+
+## Microfone do Skydive
+
+Em **Consultas**, escolha o comportamento após uma resposta. O encerramento automático vale para o microfone aberto pelo Sky Jarvis. O microfone aberto manualmente continua sob seu controle.
+
+| Opção | Comportamento |
+| --- | --- |
+| **Silenciar** | Padrão. Aguarda o fim da fila de leitura e um intervalo de estabilidade de cerca de dois segundos. |
+| **Só se perguntar** | Se o último trecho terminar em interrogação, aguarda uma nova fala até o limite de inatividade. |
+| **Sempre ouvir** | Mantém o microfone do Skydive ligado até uma parada manual. |
+
+O **Tempo sem atividade** pode ser ajustado de 5 a 90 segundos e começa em 15 segundos. A conclusão é estimada a partir dos trechos lidos por OCR e da reprodução. Uma pausa longa entre trechos pode antecipar o silêncio. Com leitura desativada, sem resposta legível ou com texto bloqueado pelo filtro, os dois modos automáticos usam o tempo de inatividade. O ruído ambiente pode adiar o silêncio.
+
+A ação silencia o microfone do Skydive sem pressionar o botão de encerrar a tarefa. A escuta local continua disponível para a próxima chamada. O painel sinaliza falhas no controle do microfone.
+
 ## Orb flutuante
 
 Em **Visão geral**, **Orb flutuante** vem ligado. A esfera acompanha a barra de entrada do Skydive, mesmo com o painel do Sky Jarvis minimizado. Quando a barra desaparece, a esfera se oculta até a entrada voltar. Você pode desligar o Orb sem interromper a escuta ou a leitura. O painel lembra sua escolha.

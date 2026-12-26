@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod consultas;
 mod fish_form;
 mod glass;
 mod paint;

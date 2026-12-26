@@ -18,6 +18,14 @@ pub fn home() -> PathBuf {
         })
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FollowUp {
+    #[default]
+    AfterReply,
+    Questions,
+    Always,
+}
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -29,6 +37,10 @@ pub struct Settings {
     pub read: bool,
     pub marked: bool,
     pub floating_orb: bool,
+    pub city: Option<crate::queries::City>,
+    pub follow_up: FollowUp,
+    pub idle_seconds: u32,
+    pub speak_queries: bool,
     pub wake: String,
     pub sensitivity: f32,
 }
@@ -44,6 +56,10 @@ impl Default for Settings {
             read: false,
             marked: true,
             floating_orb: true,
+            city: None,
+            follow_up: FollowUp::default(),
+            idle_seconds: 15,
+            speak_queries: true,
             wake: "Jarvis".into(),
             sensitivity: 0.009,
         }
@@ -55,6 +71,8 @@ impl Settings {
         s.sensitivity = s.sensitivity.clamp(0.002, 0.04);
         s.rate = s.rate.clamp(0.75, 1.5);
         s.volume = s.volume.min(100);
+        s.city = s.city.filter(|c| c.valid());
+        s.idle_seconds = s.idle_seconds.clamp(5, 90);
         if !valid_name(&s.wake) {
             s.wake = "Jarvis".into();
         }

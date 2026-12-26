@@ -87,6 +87,7 @@ pub struct Segmenter {
     clip: Vec<f32>,
     voiced: usize,
     quiet: usize,
+    pause_frames: usize,
     skipping: bool,
 }
 impl Segmenter {
@@ -98,6 +99,15 @@ impl Segmenter {
             voiced: 0,
             quiet: 0,
             skipping: false,
+            pause_frames: 12,
+        }
+    }
+    // A short pause between the name and the question belongs to one command.
+    // Keep the same trailing silence as training so saved profiles stay usable.
+    pub fn commands(threshold: f32) -> Self {
+        Self {
+            pause_frames: 25,
+            ..Self::new(threshold)
         }
     }
     pub fn push(&mut self, frame: &[f32]) -> Option<Vec<f32>> {
@@ -105,7 +115,10 @@ impl Segmenter {
         if self.skipping {
             self.quiet = if loud { 0 } else { self.quiet + 1 };
             if self.quiet >= 12 {
-                *self = Self::new(self.threshold);
+                *self = Self {
+                    pause_frames: self.pause_frames,
+                    ..Self::new(self.threshold)
+                };
             }
             return None;
         }
@@ -128,8 +141,9 @@ impl Segmenter {
         if self.clip.len() > RATE as usize * 5 {
             self.clip.clear();
             self.skipping = true;
-        } else if self.quiet >= 12 {
-            let clip = std::mem::take(&mut self.clip);
+        } else if self.quiet >= self.pause_frames {
+            let mut clip = std::mem::take(&mut self.clip);
+            clip.truncate(clip.len().saturating_sub((self.pause_frames - 12) * FRAME));
             let accept = self.voiced >= 4;
             self.voiced = 0;
             self.quiet = 0;

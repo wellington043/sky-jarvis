@@ -3,9 +3,12 @@ use crate::{
     audio::{self, Signature},
     commands::{Command, classify, clean},
     model::{self, Recognizer},
+    queries::{self, Answer, Query},
     reader,
+    settings::FollowUp,
     settings::{Settings, Training},
     skydive, speech,
+    turn::Turn,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -29,6 +32,9 @@ pub enum Event {
     Voice(speech::Stage),
     Access(skydive::Access),
     AccessResult(Result<&'static str, String>),
+    Looking(Query),
+    Answer(Answer),
+    LookupError(String),
     Ready,
     Done,
     Sample(Signature, String),
@@ -51,6 +57,18 @@ struct Signals {
     bridge: skydive::Bridge,
     control: Mutex<()>,
     requested: AtomicU64,
+    lookup: AtomicU64,
+    service: queries::Service,
+    turn: Mutex<Option<Turn>>,
+}
+impl Signals {
+    fn finish(&self, ticket: Option<u64>) {
+        if let Some(id) = ticket
+            && let Some(t) = self.turn.lock().unwrap().as_mut()
+        {
+            t.finished(id, Instant::now());
+        }
+    }
 }
 #[derive(Clone)]
 struct Session {
@@ -71,6 +89,7 @@ impl Recovery {
     }
 }
 struct Utterance {
+    turn: Option<u64>,
     ticket: u64,
     text: String,
     prefs: Settings,
@@ -88,21 +107,137 @@ impl Session {
         let _ = self.tx.send((self.id, event));
     }
     fn say(&self, text: String, prefs: &Settings) {
+        self.enqueue(text, prefs, None);
+    }
+
+    fn reply(&self, text: String, prefs: &Settings) {
+        if !self.active() {
+            return;
+        }
+        let turn = self
+            .signals
+            .turn
+            .lock()
+            .unwrap()
+            .as_mut()
+            .filter(|a| a.ticket == self.signals.requested.load(SeqCst))
+            .map(|a| {
+                a.fragment(&text, Instant::now());
+                a.ticket
+            });
+        self.enqueue(text, prefs, turn);
+    }
+
+    fn enqueue(&self, text: String, prefs: &Settings, turn: Option<u64>) {
         let ticket = self.signals.voice.load(SeqCst);
-        if self.active()
-            && self
+        if !self.active()
+            || self
                 .speech
                 .try_send(Utterance {
                     ticket,
                     text,
                     prefs: prefs.clone(),
+                    turn,
                 })
                 .is_err()
         {
-            self.send(Event::Error("A fila de leitura está cheia.".into()));
+            self.signals.finish(turn);
+            if self.active() {
+                self.send(Event::Error("A fila de leitura está cheia.".into()));
+            }
         }
     }
-    fn act(&self, cmd: Command) {
+
+    fn query(&self, query: Query, prefs: &Settings, spoken: bool) {
+        let prefs = prefs.clone();
+        let s = self.clone();
+        let id = self.signals.lookup.fetch_add(1, SeqCst) + 1;
+        let voice = self.signals.voice.load(SeqCst);
+        s.send(Event::Looking(query));
+        thread::spawn(move || {
+            let result = s
+                .signals
+                .service
+                .lookup(query, prefs.city.as_ref(), !spoken);
+            if !s.active() || s.signals.lookup.load(SeqCst) != id {
+                return;
+            }
+            match result {
+                Ok(answer) => {
+                    if spoken && prefs.speak_queries && s.signals.voice.load(SeqCst) == voice {
+                        s.say(answer.speech.clone(), &prefs);
+                    }
+                    s.send(Event::Answer(answer));
+                }
+                Err(e) => s.send(Event::LookupError(e.to_string())),
+            }
+        });
+    }
+
+    fn activity(&self) {
+        let mut turn = self.signals.turn.lock().unwrap();
+        if self.active()
+            && let Some(t) = turn.as_mut()
+        {
+            t.activity(Instant::now());
+        }
+    }
+
+    fn supervise(&self, ticket: u64, pid: u32) {
+        let active = || self.active() && self.signals.requested.load(SeqCst) == ticket;
+        while active() {
+            thread::sleep(Duration::from_millis(400));
+            if !active() {
+                break;
+            }
+            let target = skydive::composer().ok().flatten().map(|(_, p)| p);
+            let listening = skydive::listening(pid);
+            if target != Some(pid) || !matches!(listening, Ok(true)) {
+                if active() && listening.is_err() {
+                    self.send(Event::Error(
+                        "Não consegui verificar o microfone. Confira o Skydive.".into(),
+                    ));
+                }
+                break;
+            }
+            let due = || {
+                self.signals
+                    .turn
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|t| t.ticket == ticket && t.due(Instant::now()).is_some())
+            };
+            if !due() {
+                continue;
+            }
+            let Ok(_lock) = self.signals.control.lock() else {
+                return;
+            };
+            let valid = || active() && due();
+            if !valid() {
+                continue;
+            }
+            let result = self.signals.bridge.control(skydive::Action::Mute, valid);
+            if active() {
+                if result.is_err() && !due() {
+                    continue;
+                }
+                self.send(match result {
+                    Ok(_) => Event::Status(
+                        "Skydive silenciado automaticamente. A escuta local continua.".into(),
+                    ),
+                    Err(e) => Event::Error(format!("Falha ao silenciar o Skydive. {e}")),
+                });
+            }
+            break;
+        }
+        let mut turn = self.signals.turn.lock().unwrap();
+        if turn.as_ref().is_some_and(|t| t.ticket == ticket) {
+            *turn = None;
+        }
+    }
+    fn act(&self, cmd: Command, follow_up: FollowUp, idle_seconds: u32) {
         if !self.active() {
             return;
         }
@@ -110,6 +245,7 @@ impl Session {
         // Serialize UI Automation and keep the most recent pending command.
         // In particular, a stop issued during startup must not be discarded.
         let ticket = s.signals.requested.fetch_add(1, SeqCst) + 1;
+        let owned = self.signals.turn.lock().unwrap().take().map(|t| t.pid);
         s.send(Event::Status(
             if cmd == Command::Wake {
                 "Focando a entrada do Skydive…"
@@ -136,10 +272,39 @@ impl Session {
             if !current() {
                 return;
             }
-            s.send(match result {
-                Ok(msg) => Event::Status(msg.into()),
-                Err(e) => Event::Error(e.to_string()),
-            });
+            let outcome = match result {
+                Ok(done) => done,
+                Err(e) => {
+                    s.send(Event::Error(e.to_string()));
+                    return;
+                }
+            };
+            s.send(Event::Status(outcome.message.into()));
+            if action == skydive::Action::Wake
+                && follow_up != FollowUp::Always
+                && let Ok(Some((_, pid))) = skydive::composer()
+                && (outcome.opened || owned == Some(pid))
+            {
+                let mut turn = s.signals.turn.lock().unwrap();
+                if !current() {
+                    return;
+                }
+                *turn = Some(Turn::start(
+                    ticket,
+                    pid,
+                    follow_up,
+                    idle_seconds,
+                    Instant::now(),
+                ));
+                drop(turn);
+                drop(_lock);
+                if let Err(e) = speech::in_apartment(|| {
+                    s.supervise(ticket, pid);
+                    Ok(())
+                }) {
+                    s.send(Event::Error(e.to_string()));
+                }
+            }
         });
     }
 }
@@ -159,8 +324,9 @@ impl Default for Engine {
         let state = signals.clone();
         let events = tx.clone();
         thread::spawn(move || {
-            while let Ok(job) = jobs.recv() {
+            while let Ok(mut job) = jobs.recv() {
                 if job.ticket != state.voice.load(SeqCst) {
+                    state.finish(job.turn);
                     continue;
                 }
                 state.recovery.lock().unwrap().take();
@@ -175,6 +341,7 @@ impl Default for Engine {
                 });
                 state.audible.store(false, SeqCst);
                 state.playing.store(false, SeqCst);
+                state.finish(job.turn.take());
                 if state.voice.load(SeqCst) == job.ticket {
                     match result {
                         Ok(()) => {
@@ -314,11 +481,19 @@ impl Engine {
             prefs,
         );
     }
+    pub fn query(&self, query: Query, prefs: &Settings) {
+        self.session().query(query, prefs, false);
+    }
+    pub fn speak_answer(&self, a: &Answer, prefs: &Settings) {
+        self.silence();
+        self.session().say(a.speech.clone(), prefs);
+    }
     pub fn mute(&self) {
-        self.session().act(Command::Mute);
+        self.session().act(Command::Mute, FollowUp::Always, 15);
     }
     pub fn stop(&self) {
         self.signals.generation.fetch_add(1, SeqCst);
+        self.signals.turn.lock().unwrap().take();
         self.silence();
         self.signals.level.store(0, SeqCst);
     }
@@ -397,8 +572,13 @@ fn listen(
                 reader::watch(
                     config.marked,
                     || worker.active(),
-                    |text| worker.say(text, &config),
-                    |state| worker.send(Event::Reading(state)),
+                    |text| worker.reply(text, &config),
+                    |state| {
+                        if state == reader::State::Recognized && worker.active() {
+                            worker.activity();
+                        }
+                        worker.send(Event::Reading(state));
+                    },
                 )
             });
             if let Err(e) = result {
@@ -407,10 +587,15 @@ fn listen(
             }
         });
     }
-    let mut detector = audio::Segmenter::new(prefs.sensitivity);
+    let mut detector = if mode == Mode::Train {
+        audio::Segmenter::new(prefs.sensitivity)
+    } else {
+        audio::Segmenter::commands(prefs.sensitivity)
+    };
     let begin = Instant::now();
     let mut echo_until = begin;
     let mut last_frame = begin;
+    let mut speech_frames = 0;
     while s.active() {
         ensure!(
             mode == Mode::Live || begin.elapsed() < Duration::from_secs(9),
@@ -426,9 +611,19 @@ fn listen(
             _ => bail!("O microfone parou de enviar áudio."),
         };
         last_frame = Instant::now();
-        s.signals.level.store(audio::rms(&frame).to_bits(), SeqCst);
+        let level = audio::rms(&frame);
+        s.signals.level.store(level.to_bits(), SeqCst);
         if s.signals.audible.load(SeqCst) {
-            echo_until = Instant::now() + Duration::from_millis(700);
+            echo_until = Instant::now() + Duration::from_millis(1050);
+        }
+        if mode == Mode::Live && Instant::now() >= echo_until && level >= prefs.sensitivity {
+            speech_frames += 1;
+            if speech_frames >= 4 {
+                s.activity();
+                speech_frames = 0;
+            }
+        } else {
+            speech_frames = 0;
         }
         let Some(clip) = detector.push(&frame) else {
             continue;
@@ -448,6 +643,13 @@ fn listen(
             s.send(Event::Sample(sig, text));
             break;
         }
+        if mode == Mode::Live
+            && start >= echo_until
+            && let Some(q) = queries::recognize(&text, &prefs.wake)
+        {
+            s.query(q, &prefs, true);
+            continue;
+        }
         let (cmd, acoustic) = detect(&text, &clip, &prefs, &training);
         if mode == Mode::Test {
             s.send(Event::Test(
@@ -460,7 +662,7 @@ fn listen(
         }
         match cmd.allowed(mode == Mode::Live, start < echo_until) {
             Command::Other => {}
-            action => s.act(action),
+            action => s.act(action, prefs.follow_up, prefs.idle_seconds),
         }
     }
     Ok(())
@@ -469,6 +671,43 @@ fn listen(
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+    #[test]
+    fn only_reader_jobs_extend_the_current_skydive_turn() {
+        let (tx, _) = mpsc::channel();
+        let (speech, jobs) = mpsc::sync_channel(2);
+        let session = Session {
+            id: 0,
+            signals: Arc::default(),
+            tx,
+            speech,
+        };
+        let now = Instant::now();
+        *session.signals.turn.lock().unwrap() =
+            Some(Turn::start(0, 1, FollowUp::AfterReply, 15, now));
+        let prefs = Settings::default();
+        session.say("Consulta de clima".into(), &prefs);
+        assert!(jobs.recv().unwrap().turn.is_none());
+        session.reply("Primeira parte.".into(), &prefs);
+        session.reply("Segunda parte.".into(), &prefs);
+        let due = || {
+            session
+                .signals
+                .turn
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .due(now + Duration::from_secs(30))
+        };
+        session.signals.finish(jobs.recv().unwrap().turn);
+        assert_eq!(due(), None);
+        session.signals.finish(jobs.recv().unwrap().turn);
+        assert_eq!(due(), Some(crate::turn::Reason::Reply));
+        session.signals.generation.store(1, SeqCst);
+        session.reply("Leitura antiga".into(), &prefs);
+        assert!(jobs.try_recv().is_err());
+    }
+
     #[test]
     fn replay_is_one_time_and_respects_the_chosen_route() {
         let (tx, rx) = mpsc::channel();
@@ -488,6 +727,7 @@ mod recovery_tests {
             *engine.signals.recovery.lock().unwrap() = Some(Recovery {
                 at: Instant::now(),
                 job: Utterance {
+                    turn: None,
                     ticket: 0,
                     text: "Resposta simulada".into(),
                     prefs: settings.clone(),
@@ -514,6 +754,7 @@ mod recovery_tests {
     fn recovery_expires_and_is_bound_to_the_active_voice_ticket() {
         let mut failed = Recovery {
             job: Utterance {
+                turn: None,
                 ticket: 7,
                 text: "Texto de teste".into(),
                 prefs: Settings::default(),

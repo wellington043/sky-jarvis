@@ -126,6 +126,8 @@ pub fn line(ui: &Ui, x: f32, y: f32, w: f32) {
 
 #[derive(Copy, Clone)]
 pub enum Icon {
+    Cloud,
+    Chart,
     Wave,
     Home,
     Mic,
@@ -165,6 +167,25 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
         ));
     };
     match which {
+        Icon::Cloud => {
+            let mut points = Vec::new();
+            for (x, y, r, start, end) in [
+                (6., 14., 4., 90., 264.),
+                (11., 10., 6., 181., 350.),
+                (17.5, 13.5, 4.5, 260., 450.),
+            ] {
+                for j in 0..=16 {
+                    let t: f32 = start + (end - start) * j as f32 / 16.;
+                    points.push((x + r * t.to_radians().cos(), y + r * t.to_radians().sin()));
+                }
+            }
+            points.push((6., 18.));
+            path(&points);
+        }
+        Icon::Chart => {
+            path(&[(2., 17.), (9., 10.), (13., 14.), (22., 5.)]);
+            path(&[(15., 5.), (22., 5.), (22., 12.)]);
+        }
         Icon::Wave => {
             for (i, h) in [3., 6.5, 10., 5., 2.5].iter().enumerate() {
                 let x = 2. + i as f32 * 5.;

@@ -124,7 +124,7 @@ pub(crate) fn launch() -> Result<()> {
     }
     bail!("Abra o Skydive e tente outra vez.")
 }
-fn listening(pid: u32) -> Result<bool> {
+pub fn listening(pid: u32) -> Result<bool> {
     unsafe {
         let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let inputs = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
@@ -329,7 +329,7 @@ pub(crate) fn control(action: Action, active: impl Fn() -> bool) -> Result<Respo
                     }
                     if editor.CurrentHasKeyboardFocus()?.as_bool() && GetForegroundWindow() == hwnd
                     {
-                        return Ok(Response::Listening);
+                        return Ok(Response::Opened);
                     }
                 }
             }

@@ -222,3 +222,31 @@ fn reader_explains_skips_and_allows_normal_answers_after_opt_in() {
         assert_eq!(reading(sample, false), Err(Skip::Sensitive));
     }
 }
+
+#[test]
+fn commands_keep_the_question_after_a_natural_wake_word_pause() {
+    let mut detector = Segmenter::commands(0.01);
+    let mut lengths = Vec::new();
+    for (length, level) in [(8, 0.1), (17, 0.), (20, 0.1), (26, 0.), (9, 0.1), (25, 0.)] {
+        for _ in 0..length {
+            if let Some(clip) = detector.push(&[level; 480]) {
+                lengths.push(clip.len() / 480);
+            }
+        }
+    }
+    assert_eq!(lengths, [8 + 17 + 20 + 12, 1 + 9 + 12]);
+}
+#[test]
+fn older_preferences_get_a_timeout_and_keep_user_settings() {
+    use sky_jarvis::settings::FollowUp;
+    let mut prefs: Settings =
+        serde_json::from_str(r#"{"wake":"Luna","floating_orb":false,"volume":65}"#).unwrap();
+    assert_eq!(prefs.follow_up, FollowUp::AfterReply);
+    assert_eq!(prefs.idle_seconds, 15);
+    assert!(!prefs.floating_orb);
+    assert!(prefs.city.is_none());
+    prefs.follow_up = FollowUp::Questions;
+    prefs.idle_seconds = 30;
+    let got: Settings = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+    assert!(got == prefs);
+}

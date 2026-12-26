@@ -11,7 +11,7 @@ $env:PATH = "$PWD\target\release;$env:PATH"
 cargo test --workspace --release --locked
 ```
 
-Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza quatro frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
+Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza nove frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
 
 ```powershell
 cargo run --release --locked --example prepare
@@ -24,6 +24,13 @@ O teste abaixo renderiza uma frase neutra em memória e usa o OCR do Windows par
 cargo test --release --locked --lib reader::tests::offline_ocr -- --ignored
 ```
 
+Para testar os serviços públicos e os botões com uma cidade de exemplo, rode os testes opcionais abaixo. Eles consultam Open-Meteo e AwesomeAPI sem abrir o microfone, reproduzir áudio ou usar Fish Audio.
+
+```powershell
+cargo test --lib --release --locked queries::tests::live_services -- --ignored
+cargo test --bin sky-jarvis --release --locked consultas::tests::button_flow -- --ignored
+```
+
 ## Organização do código
 
 | Arquivo | Responsabilidade |
@@ -32,6 +39,8 @@ cargo test --release --locked --lib reader::tests::offline_ocr -- --ignored
 | `src/glass.rs`, `src/sky.rs` | Superfícies de vidro, cenário procedural e esfera de voz |
 | `src/engine.rs` | Sessões de treino, teste e escuta, filas e cancelamento |
 | `src/audio.rs`, `src/model.rs` | Captura, segmentação, treino acústico, verificação SHA-256 e inferência |
+| `src/consultas.rs`, `src/queries.rs` | Painel, classificação de frases, clima e cotações |
+| `src/turn.rs` | Inatividade e conclusão estimada da resposta |
 | `src/commands.rs` | Frases de ativação e parada, filtros para leitura |
 | `access/src/skydive.rs` | Identificação do pacote, foco, controles e sessões de áudio |
 | `access/src/lib.rs`, `access/src/session.rs` | Níveis de integridade, confirmação do Windows e canal local da sessão |
@@ -40,11 +49,11 @@ cargo test --release --locked --lib reader::tests::offline_ocr -- --ignored
 | `src/reader.rs`, `src/speech.rs` | Captura de janela, OCR, síntese e reprodução |
 | `src/settings.rs` | Preferências e perfil de voz locais |
 
-Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`.
+Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`.
 
 ## Capturas da interface
 
-Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 3 correspondem às páginas na ordem do menu.
+Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 4 correspondem às páginas na ordem do menu.
 
 ```powershell
 $env:SKY_JARVIS_PAGE = "0"

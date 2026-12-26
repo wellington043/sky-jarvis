@@ -3,7 +3,7 @@ mod session;
 mod skydive;
 use anyhow::{Context, Result, bail, ensure};
 pub use session::serve;
-pub use skydive::{composer, overlay};
+pub use skydive::{composer, listening, overlay};
 use std::{sync::Mutex, thread, time::Duration};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},
@@ -43,6 +43,7 @@ enum Response {
     NoAudio,
     MuteFailed,
     Failed,
+    Opened,
 }
 impl Response {
     fn from_byte(id: u8) -> Result<Self> {
@@ -62,6 +63,7 @@ impl Response {
             NoAudio,
             MuteFailed,
             Failed,
+            Opened,
         ]
         .into_iter()
         .find(|r| *r as u8 == id)
@@ -73,7 +75,7 @@ impl Response {
             EditorAndMic => "Acesso confirmado. O auxiliar encontrou a entrada e o botão de voz.",
             Compact => "Acesso confirmado. O Skydive está no modo compacto.",
             Partial => "O auxiliar encontrou parte dos controles. Expanda a entrada do Skydive.",
-            Listening => "Entrada focada. O Skydive está ouvindo.",
+            Listening | Opened => "Entrada focada. O Skydive está ouvindo.",
             Muted => "Skydive silenciado. A escuta local permanece como estava.",
             AlreadyMuted => "O Skydive já está sem escutar.",
             NoEditor => bail!(
@@ -148,6 +150,12 @@ fn detect() -> Result<Access> {
     Ok(compare(integrity(std::process::id())?, integrity(pid)?))
 }
 
+pub struct ControlResult {
+    pub message: &'static str,
+    /// True only when this command started an inactive microphone.
+    pub opened: bool,
+}
+
 #[derive(Default)]
 pub struct Bridge(Mutex<Option<session::Channel>>);
 impl Bridge {
@@ -179,7 +187,14 @@ impl Bridge {
             *channel = None;
         }
     }
-    pub fn control(&self, action: Action, active: impl Fn() -> bool) -> Result<&'static str> {
+    pub fn control(&self, action: Action, active: impl Fn() -> bool) -> Result<ControlResult> {
+        let response = self.send(action, active)?;
+        Ok(ControlResult {
+            message: response.message()?,
+            opened: response == Response::Opened,
+        })
+    }
+    fn send(&self, action: Action, active: impl Fn() -> bool) -> Result<Response> {
         ensure!(active(), "Ação cancelada.");
         if skydive::composer()?.is_none() && action == Action::Wake {
             skydive::launch().context("Abra o Skydive e tente novamente.")?;
@@ -191,18 +206,28 @@ impl Bridge {
             }
         }
         ensure!(active(), "Ação cancelada.");
-        match detect().unwrap_or(Access::Unknown){
-            Access::Closed=>bail!("Abra o Skydive para usar este comando."),
-            Access::Required=>{
-                let mut lock=self.0.lock().map_err(|_|anyhow::anyhow!("Reabra o painel."))?;
-                let channel=lock.as_mut().context("Clique em Autorizar acesso no painel e confirme a solicitação do Windows.")?;
-                ensure!(active(),"Ação cancelada.");
-                match channel.send(action,active){
-                    Ok(result)=>result.message(),
-                    Err(e)=>{*lock=None;Err(e)}
+        match detect().unwrap_or(Access::Unknown) {
+            Access::Closed => bail!("Abra o Skydive para usar este comando."),
+            Access::Required => {
+                let mut lock = self
+                    .0
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Reabra o painel."))?;
+                let channel = lock.as_mut().context(
+                    "Clique em Autorizar acesso no painel e confirme a solicitação do Windows.",
+                )?;
+                ensure!(active(), "Ação cancelada.");
+                match channel.send(action, active) {
+                    Ok(result) => Ok(result),
+                    Err(e) => {
+                        *lock = None;
+                        Err(e)
+                    }
                 }
             }
-            _=>skydive::control(action,active).context("Não consegui acessar os controles do Skydive. Reabra a entrada e tente outra vez.")?.message()
+            _ => skydive::control(action, active).context(
+                "Não consegui acessar os controles do Skydive. Reabra a entrada e tente outra vez.",
+            ),
         }
     }
 }
@@ -215,6 +240,15 @@ mod tests {
         assert_eq!(compare(8192, 12288), Access::Required);
         assert_eq!(compare(8192, 8192), Access::Ready);
         assert_eq!(compare(12288, 8192), Access::Ready);
+    }
+    #[test]
+    fn distinguish_opened_from_already_listening_on_both_sides() {
+        for response in [Response::Listening, Response::Opened] {
+            let decoded = Response::from_byte(response as u8).unwrap();
+            assert_eq!(decoded, response);
+            assert!(decoded.message().is_ok());
+        }
+        assert_ne!(Response::Listening as u8, Response::Opened as u8);
     }
     #[test]
     fn control_failures_are_specific() {

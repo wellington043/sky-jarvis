@@ -30,12 +30,8 @@ pub fn clean(value: &str) -> String {
         .join(" ")
 }
 
-pub fn classify(text: &str, name: &str) -> Command {
+pub(crate) fn normalized_phrase(text: &str, name: &str) -> String {
     let text = clean(text);
-    let name = clean(name);
-    if name.is_empty() {
-        return Command::Other;
-    }
     let mut words: Vec<_> = text.split_whitespace().collect();
     if name == "jarvis" {
         for word in &mut words {
@@ -47,7 +43,14 @@ pub fn classify(text: &str, name: &str) -> Command {
             }
         }
     }
-    let phrase = words.join(" ");
+    words.join(" ")
+}
+pub fn classify(text: &str, name: &str) -> Command {
+    let name = clean(name);
+    if name.is_empty() {
+        return Command::Other;
+    }
+    let phrase = normalized_phrase(text, &name);
     if matches!(
         phrase.as_str(),
         "parar" | "pare de ouvir" | "pare de escutar"

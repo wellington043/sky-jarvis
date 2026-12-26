@@ -9,10 +9,11 @@ use sky_jarvis::{
     settings::{Settings, Training, valid_name},
 };
 use std::time::{Duration, Instant};
-const PAGES: [(&str, Icon); 4] = [
+const PAGES: [(&str, Icon); 5] = [
     ("Visão geral", Icon::Home),
     ("Treinar voz", Icon::Mic),
     ("Voz e leitura", Icon::Sound),
+    ("Consultas", Icon::Cloud),
     ("Ajustes", Icon::Sliders),
 ];
 pub struct App {
@@ -25,6 +26,7 @@ pub struct App {
     reading_updated: Instant,
     permission: crate::permission::Permission,
     fish: crate::fish_form::Form,
+    consultas: crate::consultas::Panel,
     settings: Settings,
     training: Training,
     devices: Vec<String>,
@@ -47,13 +49,15 @@ impl App {
         let settings = Settings::load();
         let training = Training::load(&settings.wake);
         let name = settings.wake.clone();
-        let page = if std::env::args_os().any(|arg| arg == "--voice-settings") {
+        let page = if std::env::args_os().any(|arg| arg == "--queries") {
+            3
+        } else if std::env::args_os().any(|arg| arg == "--voice-settings") {
             2
         } else if cfg!(feature = "screenshot") {
             std::env::var("SKY_JARVIS_PAGE")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .filter(|p| *p < 4)
+                .filter(|p| *p < PAGES.len())
                 .unwrap_or(0)
         } else {
             0
@@ -72,6 +76,7 @@ impl App {
             reading_updated: Instant::now(),
             permission: crate::permission::Permission::new(),
             fish: crate::fish_form::Form::new(),
+            consultas: crate::consultas::Panel::default(),
             settings,
             training,
             devices: vec![],
@@ -102,6 +107,27 @@ impl App {
         }
         while let Some(e) = self.engine.poll() {
             match e {
+                Event::Looking(q) => {
+                    self.consultas.loading(Some(q));
+                    self.message(format!("Consultando {}…", q.title().to_lowercase()), false);
+                }
+                Event::Answer(a) => {
+                    self.message(
+                        format!(
+                            "{}   ·   {}   ·   {}   ·   {}",
+                            a.query.title(),
+                            a.value,
+                            a.detail,
+                            a.stamp
+                        ),
+                        false,
+                    );
+                    self.consultas.answer(a);
+                }
+                Event::LookupError(msg) => {
+                    self.consultas.loading(None);
+                    self.message(msg, true);
+                }
                 Event::Voice(stage) => {
                     self.voice_stage = stage;
                     self.voice_since = Instant::now();
@@ -175,7 +201,9 @@ impl App {
                     }
                 }
                 Event::Test(text, cmd, ms, acoustic) => {
+                    let direct = sky_jarvis::queries::recognize(&text, &self.settings.wake);
                     let result = match cmd {
+                        _ if direct.is_some() => "Consulta reconhecida",
                         Command::Wake if acoustic => "Chamada pelo perfil",
                         Command::Wake => "Chamada reconhecida",
                         Command::Mute => "Parada reconhecida",
@@ -183,7 +211,7 @@ impl App {
                     };
                     self.message(
                         format!("{result}   ·   “{text}”   ·   {ms} ms de reconhecimento"),
-                        cmd == Command::Other,
+                        cmd == Command::Other && direct.is_none(),
                     );
                 }
                 Event::Error(msg) => self.message(msg, true),
@@ -197,6 +225,7 @@ impl App {
                     }
                 }
                 Event::Done => {
+                    self.consultas.loading(None);
                     self.engine.stop();
                     self.mode = None;
                     self.ready = false;
@@ -216,7 +245,7 @@ impl App {
             return;
         }
         if !self.installed {
-            self.page = 3;
+            self.page = 4;
             self.message("Baixe o Parakeet v3 para começar.", false);
             return;
         }
@@ -231,6 +260,7 @@ impl App {
         }
         self.confirm = false;
         self.reading = Reading::default();
+        self.consultas.loading(None);
         self.mode = Some(mode);
         self.ready = false;
         self.message("Preparando o Parakeet v3 e o microfone…", false);
@@ -238,6 +268,7 @@ impl App {
             .start(mode, self.settings.clone(), self.training.clone());
     }
     fn stop(&mut self) {
+        self.consultas.loading(None);
         self.engine.stop();
         self.mode = None;
         self.ready = false;
@@ -936,7 +967,13 @@ impl App {
         let (width, h) = (rect.width(), rect.height());
         let w = (width - if width < 1010. { 56. } else { 80. }).min(1180.);
         let x = (width - w) * 0.5;
-        let nav = (w - 380.).clamp(532., 592.);
+        let nav = (w - 364.).clamp(540., 704.);
+        let mut pages = PAGES;
+        if nav < 660. {
+            pages[0].0 = "Início";
+            pages[1].0 = "Treino";
+            pages[2].0 = "Voz";
+        }
         let logo = pos2(x + 20., 49.);
         let p = ui.painter();
         p.image(
@@ -952,7 +989,7 @@ impl App {
             ui,
             "nav",
             r((width - nav) / 2., 22., nav, 54.),
-            &PAGES,
+            &pages,
             &mut self.page,
         );
         if page != self.page {
@@ -978,6 +1015,13 @@ impl App {
         match self.page {
             0 => self.general(ui, x, w, h - 72.),
             1 => self.train(ui, left, inner, top),
+            3 => self.consultas.show(
+                ui,
+                r(left, top, inner, 610.),
+                &mut self.settings,
+                &self.engine,
+                locked,
+            ),
             _ => {
                 ui.scope(|ui| {
                     if locked {
@@ -1046,6 +1090,11 @@ impl App {
             "Só as características acústicas são salvas. O áudio é descartado.".into()
         } else if self.page == 2 && self.settings.online {
             "Use Salvar para guardar a chave e o ID da voz neste computador.".into()
+        } else if self.page == 3 {
+            format!(
+                "Diga “{}, vai chover amanhã?” ou “{}, quanto está o dólar?”",
+                self.settings.wake, self.settings.wake
+            )
         } else if self.page > 1 {
             "As alterações são salvas automaticamente neste computador.".into()
         } else if self.permission.state == sky_jarvis::skydive::Access::Required {
@@ -1120,7 +1169,13 @@ impl App {
         );
     }
 }
-fn fit(ui: &Ui, text: &str, sz: f32, width: f32, color: Color32) -> std::sync::Arc<Galley> {
+pub(crate) fn fit(
+    ui: &Ui,
+    text: &str,
+    sz: f32,
+    width: f32,
+    color: Color32,
+) -> std::sync::Arc<Galley> {
     let layout = |size| {
         ui.painter()
             .layout_no_wrap(text.to_owned(), strong(size), color)
