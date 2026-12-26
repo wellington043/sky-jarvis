@@ -354,6 +354,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "combine"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -972,6 +978,16 @@ dependencies = [
  "libc",
  "r-efi",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl",
 ]
 
 [[package]]
@@ -2502,7 +2518,7 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "sky-jarvis"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2515,6 +2531,7 @@ dependencies = [
  "sha2 0.10.9",
  "sherpa-onnx",
  "sky-jarvis-control",
+ "sky-orb",
  "unicode-normalization",
  "ureq",
  "windows 0.61.3",
@@ -2526,6 +2543,16 @@ name = "sky-jarvis-control"
 version = "0.1.2"
 dependencies = [
  "anyhow",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "sky-orb"
+version = "0.1.0"
+dependencies = [
+ "gif",
+ "png",
+ "sky-jarvis-control",
  "windows 0.61.3",
 ]
 

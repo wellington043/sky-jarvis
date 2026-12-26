@@ -71,7 +71,7 @@ fn windows_of(class: &str) -> Vec<(HWND, u32)> {
             .collect()
     }
 }
-pub(crate) fn composer() -> Result<Option<(HWND, u32)>> {
+pub fn composer() -> Result<Option<(HWND, u32)>> {
     let mut found = windows_of(HOST).into_iter().filter(|(w, _)| {
         let mut buf = [0; 64];
         let n = unsafe { GetWindowTextW(*w, &mut buf) };

@@ -14,6 +14,14 @@ Você pode consultar **Voz e leitura** e **Ajustes** enquanto a escuta está ati
 
 A interface usa uma implementação própria em Rust e egui inspirada nos [componentes do Liquid Glass UI](https://liquidglass.onemorethink.dev/docs). O cenário é gerado localmente. O efeito de vidro usa a textura desse cenário, sem capturar o desktop.
 
+## Orb flutuante
+
+Em **Visão geral**, **Orb flutuante** vem ligado. A esfera acompanha a barra de entrada do Skydive, mesmo com o painel do Sky Jarvis minimizado. Quando a barra desaparece, a esfera se oculta até a entrada voltar. Você pode desligar o Orb sem interromper a escuta ou a leitura. O painel lembra sua escolha.
+
+Arraste a esfera para ajustar a posição e dê dois cliques para centralizá-la novamente. Com o botão direito, ajuste o tamanho, a transparência e a rotação. Para experimentar a animação sem abrir o microfone, escolha **Simular fala por 6 segundos**.
+
+O Orb já faz parte do Sky Jarvis. Se usava o protótipo separado, feche o **Sky Orb.exe** antes de abrir o painel atualizado. Os ajustes visuais anteriores são aproveitados. A posição inicial passa a ser relativa à entrada do Skydive.
+
 ## Compilar e abrir
 
 Use Windows 11 x64, [Rust estável](https://rustup.rs/) com o alvo padrão MSVC e as ferramentas de compilação do Visual Studio para desenvolvimento em C++ com o Windows SDK. A primeira compilação baixa as dependências e os binários nativos do sherpa-onnx.
@@ -109,6 +117,7 @@ Se parte do áudio já tocou, os dois botões recomeçam o trecho. **Parar leitu
 
 - A escuta começa pausada. O microfone só é aberto ao iniciar a escuta, o treino ou um teste. O áudio captado é processado em memória.
 - O programa salva as preferências, o perfil acústico e o modelo em `%LOCALAPPDATA%\SkyJarvis\community`. A variável `SKY_JARVIS_HOME` permite escolher um diretório separado. Trate o perfil como dado pessoal.
+- Para posicionar o Orb, o painel consulta a geometria da janela do Skydive. A animação usa os medidores de volume das sessões de áudio existentes dos dois aplicativos. As preferências visuais ficam em `%LOCALAPPDATA%\SkyJarvis\Orb` ou em `Orb` dentro de `SKY_JARVIS_HOME` quando configurado.
 - A captura é limitada à janela de respostas identificada do pacote do Skydive. Quadros opacos são rejeitados. Imagens e transcrições não são gravadas em disco pelo painel.
 - Com a voz do Windows, o reconhecimento e a síntese funcionam localmente após a instalação do modelo. O próprio Skydive tem processamento e permissões independentes.
 - A integração usa os controles de acessibilidade do pacote do Windows e verifica a sessão de áudio do processo. Mudanças nos botões, nas permissões ou na política de foco do Windows podem impedir o controle. Prefira iniciar ambos com os privilégios normais do usuário. O painel não dispara atalhos globais. A permissão opcional do auxiliar vale somente para a sessão atual.

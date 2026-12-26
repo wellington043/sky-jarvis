@@ -3,7 +3,7 @@ mod session;
 mod skydive;
 use anyhow::{Context, Result, bail, ensure};
 pub use session::serve;
-pub use skydive::overlay;
+pub use skydive::{composer, overlay};
 use std::{sync::Mutex, thread, time::Duration};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE},

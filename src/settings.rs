@@ -28,6 +28,7 @@ pub struct Settings {
     pub online: bool,
     pub read: bool,
     pub marked: bool,
+    pub floating_orb: bool,
     pub wake: String,
     pub sensitivity: f32,
 }
@@ -42,6 +43,7 @@ impl Default for Settings {
             online: false,
             read: false,
             marked: true,
+            floating_orb: true,
             wake: "Jarvis".into(),
             sensitivity: 0.009,
         }
@@ -127,4 +129,20 @@ pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(&tmp, bytes).context("Não foi possível salvar os ajustes")?;
     fs::rename(tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod orb_tests {
+    use super::*;
+
+    #[test]
+    fn orb_is_enabled_for_existing_profiles_and_remembers_opt_out() {
+        let mut prefs: Settings = serde_json::from_str(r#"{"volume":33,"read":true}"#).unwrap();
+        assert!(prefs.floating_orb && prefs.read);
+        prefs.floating_orb = false;
+        let restored: Settings =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(!restored.floating_orb && restored.read);
+        assert_eq!(restored.volume, 33);
+    }
 }

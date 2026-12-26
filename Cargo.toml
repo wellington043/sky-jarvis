@@ -1,6 +1,6 @@
 [package]
 name = "sky-jarvis"
-version = "0.2.0"
+version = "0.2.1"
 default-run = "sky-jarvis"
 edition = "2024"
 license = "MIT"
@@ -9,9 +9,10 @@ repository = "https://github.com/wellington043/sky-jarvis"
 publish = false
 
 [workspace]
-members = ["access"]
+members = ["access", "orb"]
 
 [dependencies]
+sky-orb = { path = "orb" }
 sky-jarvis-control = {path="access"}
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

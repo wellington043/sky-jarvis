@@ -18,6 +18,7 @@ const PAGES: [(&str, Icon); 4] = [
 pub struct App {
     sky: crate::sky::Sky,
     engine: Engine,
+    floating: Option<sky_orb::Controller>,
     reading: Reading,
     voice_stage: Stage,
     voice_since: Instant,
@@ -60,6 +61,11 @@ impl App {
         Self {
             sky: crate::sky::Sky::new(ctx),
             engine: Engine::default(),
+            floating: if cfg!(any(test, feature = "screenshot")) || !settings.floating_orb {
+                None
+            } else {
+                sky_orb::Controller::start(true).ok()
+            },
             reading: Reading::default(),
             voice_stage: Stage::Complete,
             voice_since: Instant::now(),
@@ -88,6 +94,12 @@ impl App {
         self.error = error;
     }
     fn events(&mut self) {
+        if self.settings.floating_orb && self.floating.as_ref().is_some_and(|orb| !orb.enabled()) {
+            self.settings.floating_orb = false;
+            if let Err(e) = self.settings.save() {
+                self.message(e.to_string(), true);
+            }
+        }
         while let Some(e) = self.engine.poll() {
             match e {
                 Event::Voice(stage) => {
@@ -279,6 +291,14 @@ impl App {
     }
 
     fn general(&mut self, ui: &mut Ui, x: f32, w: f32, bottom: f32) {
+        let switch = r(x + w - 170., 84., 170., 42.);
+        crate::glass::pane(ui, switch, 21., crate::glass::Surface::Bar, 0.);
+        toggle(
+            ui,
+            r(switch.left() + 14., switch.top(), 146., 42.),
+            "Orb flutuante",
+            &mut self.settings.floating_orb,
+        );
         let cx = x + w * 0.5;
         let card_y = bottom - 180.;
         let controls = card_y - 82. - (bottom - 672.).max(0.) * 0.34;
@@ -973,22 +993,38 @@ impl App {
             }
         }
         if self.settings != before {
-            self.engine.forget();
+            let enabled = self.settings.floating_orb;
+            if enabled != before.floating_orb {
+                if !cfg!(any(test, feature = "screenshot")) {
+                    if enabled && self.floating.as_ref().is_none_or(|orb| orb.failed()) {
+                        self.floating = sky_orb::Controller::start(true).ok();
+                    } else if let Some(orb) = &self.floating {
+                        orb.set_enabled(enabled);
+                    }
+                }
+            } else {
+                self.engine.forget();
+            }
             if let Err(e) = self.settings.save() {
                 self.message(e.to_string(), true)
-            } else {
+            } else if enabled == before.floating_orb {
                 self.message("Preferências salvas neste computador.", false);
             }
         }
+        let orb_failed = self.settings.floating_orb
+            && !cfg!(any(test, feature = "screenshot"))
+            && self.floating.as_ref().is_none_or(|orb| orb.failed());
         let failure = self.engine.failure();
         let retry = failure.is_some();
-        let color = if failure.is_some() || self.error && !self.engine.playing() {
+        let color = if orb_failed || failure.is_some() || self.error && !self.engine.playing() {
             RED
         } else {
             MUTED
         };
         let msg = if let Some(error) = failure {
             error
+        } else if orb_failed {
+            "Falha no Orb. Feche outra instância e reative o Orb flutuante.".to_owned()
         } else if self.engine.playing() && self.voice_stage == Stage::Retrying {
             "A Fish Audio não respondeu na primeira tentativa. Tentando com a mesma voz…".into()
         } else if self.engine.playing() && self.voice_stage == Stage::Contacting {
