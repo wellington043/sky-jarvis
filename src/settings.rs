@@ -122,7 +122,7 @@ fn write(file: &str, data: &impl Serialize) -> Result<()> {
     fs::create_dir_all(&dir)?;
     atomic(&dir.join(file), &serde_json::to_vec_pretty(data)?)
 }
-fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("partial");
     fs::write(&tmp, bytes).context("Não foi possível salvar os ajustes")?;
     fs::rename(tmp, path)?;

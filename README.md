@@ -50,7 +50,20 @@ A voz padrão usa o sintetizador do Windows com preferência por português do B
 
 A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Por padrão, peça ao Skydive que comece as respostas para leitura com `Voz:`. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
 
-**Fish Audio é opcional.** Para usá-la, configure `FISH_AUDIO_API_KEY` e `FISH_AUDIO_VOICE_ID` no ambiente antes de abrir o programa, selecione **Fish Audio** e use uma voz que tenha autorização para utilizar. A síntese envia ao provedor o texto a ser lido, inclusive a frase do teste de voz. Pode haver cobrança. Se o provedor não responder, o painel avisa e mantém a escolha. A chave e o identificador ficam fora dos arquivos de preferências.
+### Fish Audio (opcional)
+
+1. Em **Voz e leitura**, selecione **Fish Audio**.
+2. Cole a chave em **Chave da API** sem o prefixo `Bearer`. O campo oculta o que você digita.
+3. Para manter uma voz específica, informe o **ID da voz**. Se deixar em branco, a voz pode variar. Use uma voz que tenha autorização para utilizar.
+4. Clique em **Salvar**. Use **Ouvir exemplo** para testar a síntese. Salvar não faz uma chamada à API.
+
+![Configuração da Fish Audio com os campos vazios](docs/fish-audio.png)
+
+O Windows protege a chave e o ID da voz com DPAPI no arquivo local `fish.dat`. Você pode trocar a chave, alterar apenas o ID da voz ou usar **Remover chave** para apagar ambos. Para manter a chave já salva, deixe o campo da chave vazio ao atualizar o ID.
+
+A configuração do painel tem prioridade sobre as variáveis de ambiente `FISH_AUDIO_API_KEY` e `FISH_AUDIO_VOICE_ID`. Se remover a configuração do painel, as variáveis voltam a valer. Para usar apenas a síntese local, selecione **Windows**.
+
+A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exemplo. Pode haver cobrança. O aplicativo informa falhas e mantém o provedor selecionado.
 
 ## Privacidade e limites
 

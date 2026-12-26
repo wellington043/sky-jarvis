@@ -127,50 +127,13 @@ fn output<T: SizedSample + FromSample<f32>>(
         None,
     )?)
 }
-pub fn online_configured() -> bool {
-    ["FISH_AUDIO_API_KEY", "FISH_AUDIO_VOICE_ID"]
-        .iter()
-        .all(|n| std::env::var(n).is_ok_and(|s| !s.trim().is_empty()))
-}
-fn fish(text: &str) -> Result<Box<dyn Read + Send + Sync>> {
-    ensure!(
-        online_configured(),
-        "Configure FISH_AUDIO_API_KEY e FISH_AUDIO_VOICE_ID."
-    );
-    let req = serde_json::json!({"text":text,"reference_id":std::env::var("FISH_AUDIO_VOICE_ID")?,
-        "format":"pcm","sample_rate":24000,"latency":"balanced","chunk_length":110});
-    let rsp = crate::model::https()?
-        .redirects(0)
-        .timeout_read(Duration::from_secs(10))
-        .build()
-        .post("https://api.fish.audio/v1/tts")
-        .set("model", "s3-pro-free")
-        .set(
-            "Authorization",
-            &format!("Bearer {}", std::env::var("FISH_AUDIO_API_KEY")?),
-        )
-        .set("Content-Type", "application/json")
-        .set("Accept", "audio/pcm")
-        .send_string(&req.to_string())
-        .map_err(|_| {
-            anyhow::anyhow!("A Fish Audio não respondeu. Confira a conexão, o modelo e a chave.")
-        })?;
-    ensure!(
-        matches!(
-            rsp.content_type(),
-            "audio/pcm" | "audio/x-pcm" | "audio/raw" | "application/octet-stream"
-        ),
-        "A Fish Audio não retornou PCM."
-    );
-    Ok(rsp.into_reader())
-}
 pub fn play(text: &str, prefs: &Settings, cancel: &AtomicU64, ticket: u64) -> Result<()> {
     let current = || cancel.load(Ordering::Acquire) == ticket;
     if !current() {
         return Ok(());
     }
     let (samples, rate, source) = if prefs.online {
-        (vec![], 24000, Some(fish(text)?))
+        (vec![], 24000, Some(crate::fish::synthesize(text)?))
     } else {
         let (audio, hz) = local_pcm(text, prefs)?;
         (audio, hz, None)

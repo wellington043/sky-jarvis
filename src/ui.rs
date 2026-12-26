@@ -5,7 +5,6 @@ use sky_jarvis::{
     engine::{Engine, Event, Mode},
     model,
     settings::{Settings, Training, valid_name},
-    speech,
 };
 use std::time::{Duration, Instant};
 const SIDEBAR: f32 = 222.;
@@ -30,6 +29,7 @@ const PAGES: [(&str, &str, Icon); 4] = [
 
 pub struct App {
     engine: Engine,
+    fish: crate::fish_form::Form,
     settings: Settings,
     training: Training,
     devices: Vec<String>,
@@ -52,7 +52,9 @@ impl App {
         let settings = Settings::load();
         let training = Training::load(&settings.wake);
         let name = settings.wake.clone();
-        let page = if cfg!(feature = "screenshot") {
+        let page = if std::env::args_os().any(|arg| arg == "--voice-settings") {
+            2
+        } else if cfg!(feature = "screenshot") {
             std::env::var("SKY_JARVIS_PAGE")
                 .ok()
                 .and_then(|s| s.parse().ok())
@@ -63,6 +65,7 @@ impl App {
         };
         Self {
             engine: Engine::default(),
+            fish: crate::fish_form::Form::new(),
             settings,
             training,
             devices: vec![],
@@ -174,6 +177,15 @@ impl App {
         if !self.installed {
             self.page = 3;
             self.message("Baixe o Parakeet v3 para começar.", false);
+            return;
+        }
+        if mode == Mode::Live
+            && self.settings.read
+            && self.settings.online
+            && let Some(message) = self.fish.warning()
+        {
+            self.page = 2;
+            self.message(message, true);
             return;
         }
         self.confirm = false;
@@ -628,22 +640,24 @@ impl App {
     fn voice(&mut self, ui: &mut Ui, x: f32, w: f32) {
         let a = x + 28.;
         let b = x + w - 218.;
-        card(ui, r(x, 123., w, 276.));
+        let extra = if self.settings.online { 42. } else { 0. };
+        card(ui, r(x, 123., w, 276. + extra));
         title(ui, a, 161., "Voz de resposta", 20., INK);
         let prefs = &mut self.settings;
         if button(
             ui,
-            r(a, 195., 172., 42.),
+            r(a, 183., 172., 42.),
             "Windows",
             Icon::Sound,
             if prefs.online { BG } else { PALE },
             if prefs.online { MUTED } else { ACCENT },
         ) {
+            self.fish.reset(ui);
             prefs.online = false;
         }
         if button(
             ui,
-            r(a + 182., 195., 172., 42.),
+            r(a + 182., 183., 172., 42.),
             "Fish Audio",
             Icon::Wave,
             if prefs.online { PALE } else { BG },
@@ -651,28 +665,9 @@ impl App {
         ) {
             prefs.online = true;
         }
+        let mut notice = None;
         if prefs.online {
-            let configured = speech::online_configured();
-            title(
-                ui,
-                a,
-                267.,
-                if configured {
-                    "Voz configurada no ambiente"
-                } else {
-                    "Configure a chave e a voz no ambiente. Veja o README."
-                },
-                15.,
-                if configured { GREEN } else { RED },
-            );
-            txt(
-                ui,
-                a,
-                294.,
-                "O texto enviado à Fish Audio pode gerar custos.",
-                15.,
-                MUTED,
-            );
+            notice = self.fish.draw(ui, x, w);
         } else {
             choose(
                 ui,
@@ -695,7 +690,7 @@ impl App {
         if self.engine.playing() {
             if button(
                 ui,
-                r(b, 198., 190., 42.),
+                r(b, 183., 190., 42.),
                 "Parar leitura",
                 Icon::Stop,
                 PALE,
@@ -705,26 +700,32 @@ impl App {
             }
         } else if button(
             ui,
-            r(b, 198., 190., 42.),
+            r(b, 183., 190., 42.),
             "Ouvir exemplo",
             Icon::Play,
             ACCENT,
             WHITE,
         ) {
-            self.engine.preview(prefs);
+            if prefs.online
+                && let Some(message) = self.fish.warning()
+            {
+                notice = Some(Err(message.to_owned()));
+            } else {
+                self.engine.preview(prefs);
+            }
         }
-        txt(ui, x + w - 352., 348., "Volume", 15., MUTED);
+        txt(ui, x + w - 352., 348. + extra, "Volume", 15., MUTED);
         ui.put(
-            r(x + w - 275., 333., 242., 32.),
+            r(x + w - 275., 333. + extra, 242., 32.),
             Slider::new(&mut prefs.volume, 0..=100)
                 .suffix("%")
                 .trailing_fill(true),
         );
-        card(ui, r(x, 419., w, 190.));
-        title(ui, a, 457., "Leitura automática", 20., INK);
+        card(ui, r(x, 419. + extra, w, 190. - extra));
+        title(ui, a, 457. + extra * 0.75, "Leitura automática", 20., INK);
         left_widget(
             ui,
-            r(a, 481., w - 56., 32.),
+            r(a, 481. + extra * 0.50, w - 56., 32.),
             Checkbox::new(
                 &mut prefs.read,
                 "Ler respostas visíveis do Skydive durante a escuta",
@@ -732,7 +733,7 @@ impl App {
         );
         left_widget(
             ui,
-            r(a, 518., w - 56., 32.),
+            r(a, 518. + extra * 0.36, w - 56., 32.),
             Checkbox::new(
                 &mut prefs.marked,
                 "Ler apenas respostas iniciadas por “Voz:”",
@@ -743,13 +744,18 @@ impl App {
             a,
             578.,
             if prefs.online {
-                "Com a leitura ativa, o texto reconhecido será enviado à Fish Audio."
+                "A Fish Audio recebe o texto do exemplo e da leitura. Pode haver cobrança."
             } else {
                 "O Windows reconhece o texto da janela de respostas localmente."
             },
             15.,
             MUTED,
         );
+        match notice {
+            Some(Ok(msg)) => self.message(msg, false),
+            Some(Err(msg)) => self.message(msg, true),
+            None => {}
+        }
     }
     fn settings(&mut self, ui: &mut Ui, x: f32, w: f32) {
         let a = x + 28.;
@@ -942,10 +948,14 @@ impl App {
                 "Preparando o modelo   ·   {:.0}%",
                 self.engine.progress() * 100.
             )
+        } else if self.page == 2 && self.settings.online && self.fish.dirty() && !self.error {
+            "Clique em Salvar para aplicar a chave e o ID da voz.".into()
         } else if !self.status.is_empty() {
             self.status.clone()
         } else if self.page == 1 {
             "Só as características acústicas são salvas. O áudio é descartado.".into()
+        } else if self.page == 2 && self.settings.online {
+            "Use Salvar para guardar a chave e o ID da voz neste computador.".into()
         } else if self.page > 1 {
             "As alterações são salvas automaticamente neste computador.".into()
         } else {
