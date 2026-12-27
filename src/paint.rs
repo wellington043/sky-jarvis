@@ -126,6 +126,11 @@ pub fn line(ui: &Ui, x: f32, y: f32, w: f32) {
 
 #[derive(Copy, Clone)]
 pub enum Icon {
+    List,
+    Plus,
+    Up,
+    Down,
+    Clock,
     Cloud,
     Chart,
     Wave,
@@ -167,6 +172,23 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
         ));
     };
     match which {
+        Icon::List => {
+            for y in [6., 12., 18.] {
+                p.circle_filled(point(4., y), 1.4 * k, col);
+                seg(9., y, 21., y);
+            }
+        }
+        Icon::Plus => {
+            seg(4., 12., 20., 12.);
+            seg(12., 4., 12., 20.);
+        }
+        Icon::Up => path(&[(5., 15.), (12., 8.), (19., 15.)]),
+        Icon::Down => path(&[(5., 9.), (12., 16.), (19., 9.)]),
+        Icon::Clock => {
+            p.circle_stroke(c, 9. * k, s);
+            path(&[(12., 6.), (12., 12.), (16., 14.)]);
+        }
+
         Icon::Cloud => {
             let mut points = Vec::new();
             for (x, y, r, start, end) in [
@@ -469,6 +491,10 @@ pub fn tabs(ui: &mut Ui, id: &str, rect: Rect, items: &[(&str, Icon)], selected:
             MUTED
         };
         let galley = p.layout_no_wrap(label.to_string(), strong(if lit { 15.5 } else { 15. }), col);
+        if id == "nav" && rect.width() < 624. {
+            p.galley(bounds.center() - galley.size() * 0.5, galley, col);
+            continue;
+        }
         let left = bounds.center().x - (galley.size().x + 26.) * 0.5;
         icon(p, pos2(left + 9., bounds.center().y), *glyph, 18., col);
         p.galley(

@@ -12,6 +12,8 @@ fn main() -> anyhow::Result<()> {
         let prefs = Settings::default();
         let mut hits = 0;
         let cases = [
+            ("Bom dia, Jarvis!", None),
+            ("Jarvis, bom dia!", None),
             ("Ei, Jarvis!", None),
             ("Jarvis!", None),
             ("Parar.", None),
@@ -53,7 +55,11 @@ fn main() -> anyhow::Result<()> {
                 .expect("No speech detected");
             let result = recognizer.recognize(&clip);
             println!("{phrase} -> {result}");
-            if query.is_some() {
+            let book = sky_jarvis::routines::Book::default();
+            if book.find(phrase, "Jarvis").is_some() {
+                assert!(book.find(&result, "Jarvis").is_some(), "{result}");
+                hits += 1;
+            } else if query.is_some() {
                 assert_eq!(queries::recognize(&result, "Jarvis"), query, "{result}");
                 hits += 1;
             } else if classify(&result, "Jarvis") != Command::Other

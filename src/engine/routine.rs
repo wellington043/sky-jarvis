@@ -1,0 +1,502 @@
+//! Routines reuse the ordinary speech queue and the public query cache.
+use super::*;
+use crate::{
+    routines::{Action, Book, Clock, Item, Routine},
+    settings,
+};
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+
+#[derive(Default, Clone)]
+pub struct Presentation {
+    pub title: String,
+    pub serial: u64,
+    pub blocks: Vec<crate::routines::Block>,
+    pub preview: bool,
+    pub index: usize,
+    pub steps: Vec<Option<Item>>,
+    pub active: bool,
+    pub note: String,
+}
+#[derive(Default)]
+struct State {
+    config: Option<(Book, Settings)>,
+    controls: Option<Sender<Action>>,
+    view: Presentation,
+}
+#[derive(Default)]
+pub(super) struct Hub {
+    state: Mutex<State>,
+    pub(super) feed: sky_orb::Feed,
+    pub(super) shutdown: AtomicBool,
+    pub(super) testing: AtomicBool,
+}
+
+impl Hub {
+    pub(super) fn running(&self) -> bool {
+        self.state.lock().unwrap().controls.is_some()
+    }
+    pub(super) fn action(&self, control: Action) {
+        if let Some(tx) = &self.state.lock().unwrap().controls {
+            let _ = tx.send(control);
+        }
+    }
+}
+impl Engine {
+    pub fn presenting(&self) -> bool {
+        self.signals.hub.running()
+    }
+    pub fn routine_feed(&self) -> sky_orb::Feed {
+        self.signals.hub.feed.clone()
+    }
+    pub fn presentation(&self) -> Presentation {
+        self.signals.hub.state.lock().unwrap().view.clone()
+    }
+    pub fn set_routines(&self, book: &Book, prefs: &Settings) {
+        self.signals.hub.state.lock().unwrap().config = Some((book.clone(), prefs.clone()));
+    }
+    pub fn control_routine(&self, action: Action) {
+        self.signals.hub.action(action);
+    }
+    pub fn run_routine(&self, r: &Routine, prefs: &Settings, preview: bool) -> Result<()> {
+        self.session()
+            .begin_routine(r.clone(), prefs.clone(), preview)
+    }
+    pub fn clock_worker(&self) {
+        let mut s = self.session();
+        thread::spawn(move || {
+            let mut last = None;
+            let mut history: Vec<(u32, u16)> =
+                settings::read("routine-times.json").unwrap_or_default();
+            while !s.signals.hub.shutdown.load(SeqCst) {
+                let clock = Clock::now();
+                let key = (clock.date, clock.minute);
+                if last != Some(key) {
+                    last = Some(key);
+                    let found = {
+                        let state = s.signals.hub.state.lock().unwrap();
+                        state.config.as_ref().and_then(|(b, p)| {
+                            b.items
+                                .iter()
+                                .find(|r| r.due(clock))
+                                .map(|r| (r.clone(), p.clone()))
+                        })
+                    };
+                    if let Some((item, prefs)) = found
+                        && !history.contains(&key)
+                    {
+                        s.id = s.signals.generation.load(SeqCst);
+                        history.retain(|(date, _)| *date == clock.date);
+                        history.push(key);
+                        if let Err(e) = settings::write("routine-times.json", &history)
+                            .and_then(|()| s.begin_routine(item, prefs, false))
+                        {
+                            s.send(Event::Error(format!("Rotina agendada não iniciada. {e}")));
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+}
+impl Session {
+    pub(super) fn routine_voice(&self, text: &str, prefs: &Settings) -> bool {
+        let hub = &self.signals.hub;
+        if hub.running() {
+            if let Some(act) = crate::routines::action(text) {
+                hub.action(act);
+                return true;
+            }
+            return false;
+        }
+        let item = hub
+            .state
+            .lock()
+            .unwrap()
+            .config
+            .as_ref()
+            .and_then(|(book, _)| book.find(text, &prefs.wake))
+            .cloned();
+        let Some(item) = item else {
+            return false;
+        };
+        if let Err(e) = self.begin_routine(item, prefs.clone(), false) {
+            self.send(Event::Error(e.to_string()));
+        }
+        true
+    }
+    fn begin_routine(&self, r: Routine, prefs: Settings, preview: bool) -> Result<()> {
+        r.validate(&prefs.wake)?;
+        let hub = &self.signals.hub;
+        ensure!(
+            self.active() && !hub.testing.load(SeqCst),
+            "Finalize o treino ou o teste antes de iniciar."
+        );
+        let mut state = hub.state.lock().unwrap();
+        ensure!(state.controls.is_none(), "Há uma rotina em execução.");
+        ensure!(
+            !self.signals.playing.load(SeqCst),
+            "Aguarde o fim da leitura."
+        );
+        let (tx, rx) = mpsc::channel();
+        state.controls = Some(tx);
+        state.view = Presentation {
+            title: r.phrase.clone(),
+            serial: state.view.serial.wrapping_add(1),
+            blocks: r.steps.clone(),
+            preview,
+            index: 0,
+            steps: vec![None; r.steps.len()],
+            active: true,
+            note: String::new(),
+        };
+        drop(state);
+        let s = self.clone();
+        self.send(Event::Status(format!("{} em andamento.", r.phrase)));
+        thread::spawn(move || {
+            let finished = s.present(&r, &prefs, preview, rx);
+            let hub = &s.signals.hub;
+            let mut state = hub.state.lock().unwrap();
+            hub.feed.show(None);
+            state.controls = None;
+            state.view.active = false;
+            let msg = if finished {
+                "Rotina concluída."
+            } else {
+                "Rotina interrompida."
+            };
+            if !finished {
+                state.view.note = msg.into();
+            }
+            s.send(Event::Status(if state.view.note.is_empty() {
+                msg.into()
+            } else {
+                state.view.note.clone()
+            }));
+        });
+        Ok(())
+    }
+
+    fn present(
+        &self,
+        r: &Routine,
+        prefs: &Settings,
+        preview: bool,
+        controls: Receiver<Action>,
+    ) -> bool {
+        let (data, results) = mpsc::channel();
+        let hub = &self.signals.hub;
+        let clock = Clock::now();
+        let mut cards = vec![None; r.steps.len()];
+        for (i, &block) in r.steps.iter().enumerate() {
+            if preview {
+                cards[i] = Some(Item::sample(block, r));
+            } else if let Some(q) = block.query() {
+                let tx = data.clone();
+                let city = prefs.city.clone();
+                let signals = self.signals.clone();
+                thread::spawn(move || {
+                    let a = signals.service.lookup(q, city.as_ref(), false);
+                    let _ = tx.send((i, Item::remote(block, a, city.as_ref())));
+                });
+            } else {
+                cards[i] = Some(Item::local(block, r, clock));
+            }
+        }
+        drop(data);
+        let mut index = 0;
+        let mut sound = r.speak && !preview;
+        let wait = || match controls.recv_timeout(Duration::from_millis(65)) {
+            Ok(a) => Some(a),
+            Err(RecvTimeoutError::Disconnected) => Some(Action::Stop),
+            Err(RecvTimeoutError::Timeout) => {
+                if self.active() {
+                    None
+                } else {
+                    Some(Action::Stop)
+                }
+            }
+        };
+        'steps: while index < cards.len() {
+            let started = Instant::now();
+            {
+                hub.state.lock().unwrap().view.index = index;
+                hub.feed.show(None);
+            }
+            while cards[index].is_none() {
+                for (i, item) in results.try_iter() {
+                    cards[i] = Some(item);
+                }
+                if cards[index].is_some() {
+                    break;
+                }
+                if started.elapsed() > Duration::from_secs(12) {
+                    cards[index] = Some(Item::remote(
+                        r.steps[index],
+                        Err(anyhow::anyhow!("Tempo de consulta esgotado.")),
+                        None,
+                    ));
+                    break;
+                }
+                match wait() {
+                    Some(Action::Stop) => return false,
+                    Some(Action::Next) => {
+                        index += 1;
+                        continue 'steps;
+                    }
+                    _ => {}
+                }
+            }
+            let item = cards[index].as_ref().unwrap();
+            hub.state.lock().unwrap().view.steps[index] = Some(item.clone());
+            hub.feed.show(Some(sky_orb::Card {
+                title: item.block.title().into(),
+                value: item.value.clone(),
+                detail: item.detail.clone(),
+                stamp: item.stamp.clone(),
+                step: index + 1,
+                total: cards.len(),
+                preview,
+                failed: item.failed,
+            }));
+            let shown = Instant::now();
+            let ticket = self.signals.voice.load(SeqCst);
+            let mut done = None;
+            if sound && !item.speech.is_empty() && self.active() {
+                let (tx, rx) = mpsc::channel();
+                if self
+                    .speech
+                    .try_send(Utterance {
+                        turn: None,
+                        ticket,
+                        text: item.speech.clone(),
+                        prefs: prefs.clone(),
+                        completion: Some(tx),
+                    })
+                    .is_ok()
+                {
+                    done = Some(rx);
+                } else {
+                    hub.state.lock().unwrap().view.note =
+                        "Fila de áudio cheia. Exibindo os cartões.".into();
+                    sound = false;
+                }
+            }
+            let duration = if done.is_some() {
+                2300
+            } else if preview {
+                3400
+            } else {
+                4600
+            };
+            loop {
+                if let Some(rx) = &done {
+                    match rx.try_recv() {
+                        Ok(Ok(())) => done = None,
+                        Err(TryRecvError::Empty) => {}
+                        Ok(Err(e)) => {
+                            hub.state.lock().unwrap().view.note =
+                                format!("Áudio interrompido. {e}");
+                            sound = false;
+                            done = None;
+                        }
+                        Err(TryRecvError::Disconnected) => return false,
+                    }
+                }
+                let action = wait();
+                if action.is_some() && done.is_some() {
+                    let _ = self.signals.voice.compare_exchange(
+                        ticket,
+                        ticket.wrapping_add(1),
+                        SeqCst,
+                        SeqCst,
+                    );
+                }
+                match action {
+                    Some(Action::Stop) => return false,
+                    Some(Action::Repeat) => continue 'steps,
+                    Some(Action::Next) => break,
+                    None if done.is_none() && shown.elapsed().as_millis() >= duration => break,
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routines::Block;
+    fn rig() -> (Engine, Receiver<Utterance>) {
+        let (tx, rx) = mpsc::channel();
+        let (speech, jobs) = mpsc::sync_channel(3);
+        (
+            Engine {
+                tx,
+                rx,
+                speech,
+                model: Arc::default(),
+                signals: Arc::default(),
+            },
+            jobs,
+        )
+    }
+    fn until(f: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !f() {
+            assert!(start.elapsed() < Duration::from_secs(3), "Timed out");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    #[test]
+    fn preview_and_control_never_enqueue_speech() {
+        let (e, jobs) = rig();
+        let r = Routine::default();
+        let prefs = Settings {
+            online: true,
+            ..Default::default()
+        };
+        e.run_routine(&r, &prefs, true).unwrap();
+        assert!(e.run_routine(&r, &prefs, false).is_err());
+        until(|| e.presentation().steps[0].is_some());
+        assert!(!e.session().routine_voice("parar", &prefs));
+        assert!(e.session().routine_voice("repetir", &prefs));
+        e.control_routine(Action::Next);
+        until(|| e.presentation().steps[1].is_some());
+        assert!(e.session().routine_voice("encerrar resumo", &prefs));
+        until(|| !e.presenting());
+        assert!(jobs.try_recv().is_err());
+        assert_eq!(e.presentation().index, 1);
+    }
+    #[test]
+    fn missing_city_leaves_other_cards_and_wake_listener_intact() {
+        let (e, jobs) = rig();
+        let b = Book {
+            items: vec![Routine {
+                steps: vec![Block::Today, Block::Clock],
+                speak: false,
+                ..Default::default()
+            }],
+        };
+        let prefs = Settings {
+            city: None,
+            ..Default::default()
+        };
+        e.set_routines(&b, &prefs);
+        let s = e.session();
+        assert!(!s.routine_voice("Bom dia", &prefs));
+        assert!(s.routine_voice("Bom dia, Jarvis", &prefs));
+        until(|| e.presentation().steps[0].is_some());
+        assert!(e.presentation().steps[0].as_ref().unwrap().failed);
+        e.control_routine(Action::Next);
+        until(|| e.presentation().steps[1].is_some());
+        assert!(!e.presentation().steps[1].as_ref().unwrap().failed);
+        e.control_routine(Action::Next);
+        until(|| !e.presenting());
+        assert!(s.active());
+        assert!(jobs.try_recv().is_err());
+    }
+    #[test]
+    fn repeat_cancels_old_audio_and_speech_failure_falls_back_to_cards() {
+        let (e, jobs) = rig();
+        let r = Routine {
+            steps: vec![Block::Greeting, Block::Clock],
+            ..Default::default()
+        };
+        let prefs = Settings::default();
+        e.signals.hub.testing.store(true, SeqCst);
+        assert!(e.run_routine(&r, &prefs, false).is_err());
+        e.signals.hub.testing.store(false, SeqCst);
+        e.run_routine(&r, &prefs, false).unwrap();
+        let first = jobs.recv_timeout(Duration::from_secs(3)).unwrap();
+        e.control_routine(Action::Repeat);
+        let second = jobs.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(first.text, second.text);
+        assert_ne!(first.ticket, second.ticket);
+        second
+            .completion
+            .as_ref()
+            .unwrap()
+            .send(Err("Teste".into()))
+            .unwrap();
+        until(|| e.presentation().note.contains("Teste"));
+        e.control_routine(Action::Next);
+        until(|| e.presentation().steps[1].is_some());
+        e.stop();
+        until(|| !e.presenting());
+        assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires an empty, disposable SKY_JARVIS_HOME"]
+    fn saved_schedule_survives_restart_without_firing_twice() {
+        assert!(std::env::var_os("SKY_JARVIS_HOME").is_some());
+        assert!(!settings::home().exists());
+        let now = Clock::now();
+        let b = Book {
+            items: vec![Routine {
+                steps: vec![Block::Clock],
+                speak: false,
+                scheduled: true,
+                time: format!("{:02}:{:02}", now.minute / 60, now.minute % 60),
+                days: [true; 7],
+                ..Default::default()
+            }],
+        };
+        b.save().unwrap();
+        let prefs = Settings::default();
+        let loaded = Book::load().unwrap();
+        assert_eq!(b, loaded);
+        let (e, _) = rig();
+        e.set_routines(&loaded, &prefs);
+        e.clock_worker();
+        until(|| e.presenting());
+        e.control_routine(Action::Stop);
+        until(|| !e.presenting());
+        drop(e);
+        let (restarted, _) = rig();
+        restarted.set_routines(&loaded, &prefs);
+        restarted.clock_worker();
+        thread::sleep(Duration::from_millis(350));
+        assert_eq!(restarted.presentation().serial, 0);
+        assert_eq!(
+            settings::read::<Vec<(u32, u16)>>("routine-times.json").unwrap(),
+            [(now.date, now.minute)]
+        );
+    }
+    #[test]
+    #[ignore = "public forecast and quote services with a sample city, no playback"]
+    fn live_routine_cards() {
+        let (engine, rx) = rig();
+        let prefs = Settings {
+            city: Some(queries::search("São Paulo").unwrap().remove(0)),
+            ..Default::default()
+        };
+        let r = Routine {
+            steps: Block::ALL.to_vec(),
+            speak: false,
+            ..Default::default()
+        };
+        engine.run_routine(&r, &prefs, false).unwrap();
+        for i in 0..r.steps.len() {
+            let start = Instant::now();
+            while engine.presentation().steps[i].is_none() {
+                assert!(start.elapsed() < Duration::from_secs(14));
+                thread::sleep(Duration::from_millis(40));
+            }
+            let item = engine.presentation().steps[i].clone().unwrap();
+            assert!(
+                !item.failed && !item.value.is_empty() && !item.speech.is_empty(),
+                "{} {}",
+                item.block.title(),
+                item.detail
+            );
+            engine.control_routine(Action::Next);
+        }
+        until(|| !engine.presenting());
+        assert!(rx.try_recv().is_err());
+    }
+}

@@ -9,16 +9,18 @@ use sky_jarvis::{
     settings::{Settings, Training, valid_name},
 };
 use std::time::{Duration, Instant};
-const PAGES: [(&str, Icon); 5] = [
+const PAGES: [(&str, Icon); 6] = [
     ("Visão geral", Icon::Home),
     ("Treinar voz", Icon::Mic),
     ("Voz e leitura", Icon::Sound),
     ("Consultas", Icon::Cloud),
+    ("Rotinas", Icon::List),
     ("Ajustes", Icon::Sliders),
 ];
 pub struct App {
     sky: crate::sky::Sky,
     engine: Engine,
+    routines: crate::rotinas::Editor,
     floating: Option<sky_orb::Controller>,
     reading: Reading,
     voice_stage: Stage,
@@ -49,26 +51,33 @@ impl App {
         let settings = Settings::load();
         let training = Training::load(&settings.wake);
         let name = settings.wake.clone();
-        let page = if std::env::args_os().any(|arg| arg == "--queries") {
-            3
-        } else if std::env::args_os().any(|arg| arg == "--voice-settings") {
-            2
-        } else if cfg!(feature = "screenshot") {
-            std::env::var("SKY_JARVIS_PAGE")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .filter(|p| *p < PAGES.len())
-                .unwrap_or(0)
-        } else {
-            0
-        };
+        let engine = Engine::default();
+        let routines = crate::rotinas::Editor::new(&engine, &settings);
+        let feed = engine.routine_feed();
+        let page =
+            if std::env::args_os().any(|arg| arg == "--routines" || arg == "--routine-preview") {
+                4
+            } else if std::env::args_os().any(|arg| arg == "--queries") {
+                3
+            } else if std::env::args_os().any(|arg| arg == "--voice-settings") {
+                2
+            } else if cfg!(feature = "screenshot") {
+                std::env::var("SKY_JARVIS_PAGE")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|p| *p < PAGES.len())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
         Self {
             sky: crate::sky::Sky::new(ctx),
-            engine: Engine::default(),
+            engine,
+            routines,
             floating: if cfg!(any(test, feature = "screenshot")) || !settings.floating_orb {
                 None
             } else {
-                sky_orb::Controller::start(true).ok()
+                sky_orb::Controller::with_feed(true, feed).ok()
             },
             reading: Reading::default(),
             voice_stage: Stage::Complete,
@@ -202,7 +211,13 @@ impl App {
                 }
                 Event::Test(text, cmd, ms, acoustic) => {
                     let direct = sky_jarvis::queries::recognize(&text, &self.settings.wake);
+                    let routine = self
+                        .routines
+                        .book
+                        .find(&text, &self.settings.wake)
+                        .is_some();
                     let result = match cmd {
+                        _ if routine => "Rotina reconhecida",
                         _ if direct.is_some() => "Consulta reconhecida",
                         Command::Wake if acoustic => "Chamada pelo perfil",
                         Command::Wake => "Chamada reconhecida",
@@ -211,7 +226,7 @@ impl App {
                     };
                     self.message(
                         format!("{result}   ·   “{text}”   ·   {ms} ms de reconhecimento"),
-                        cmd == Command::Other && direct.is_none(),
+                        cmd == Command::Other && direct.is_none() && !routine,
                     );
                 }
                 Event::Error(msg) => self.message(msg, true),
@@ -245,7 +260,7 @@ impl App {
             return;
         }
         if !self.installed {
-            self.page = 4;
+            self.page = 5;
             self.message("Baixe o Parakeet v3 para começar.", false);
             return;
         }
@@ -969,7 +984,7 @@ impl App {
         let x = (width - w) * 0.5;
         let nav = (w - 364.).clamp(540., 704.);
         let mut pages = PAGES;
-        if nav < 660. {
+        if nav < 780. {
             pages[0].0 = "Início";
             pages[1].0 = "Treino";
             pages[2].0 = "Voz";
@@ -996,8 +1011,16 @@ impl App {
             self.confirm = false;
         }
         let right = r(x + w - 170., 29., 170., 40.);
-        let locked = self.page > 1 && self.mode.is_some();
-        if self.engine.playing() && self.page != 0 && (self.page != 2 || locked) {
+        let locked = self.page > 1 && self.page != 4 && self.mode.is_some();
+        if self.engine.presenting() && self.page != 4 {
+            if button(ui, right, "Ver rotina", Icon::List, PALE, INK) {
+                self.page = 4;
+            }
+        } else if self.engine.playing()
+            && self.page != 4
+            && self.page != 0
+            && (self.page != 2 || locked)
+        {
             if button(ui, right, "Parar leitura", Icon::Stop, PALE, INK) {
                 self.engine.silence();
             }
@@ -1015,6 +1038,14 @@ impl App {
         match self.page {
             0 => self.general(ui, x, w, h - 72.),
             1 => self.train(ui, left, inner, top),
+            4 => self.routines.show(
+                ui,
+                r(left, top, inner, 610.),
+                &self.settings,
+                &self.engine,
+                self.sky.orb.id(),
+                self.permission.busy,
+            ),
             3 => self.consultas.show(
                 ui,
                 r(left, top, inner, 610.),
@@ -1037,11 +1068,14 @@ impl App {
             }
         }
         if self.settings != before {
+            self.engine
+                .set_routines(&self.routines.book, &self.settings);
             let enabled = self.settings.floating_orb;
             if enabled != before.floating_orb {
                 if !cfg!(any(test, feature = "screenshot")) {
                     if enabled && self.floating.as_ref().is_none_or(|orb| orb.failed()) {
-                        self.floating = sky_orb::Controller::start(true).ok();
+                        self.floating =
+                            sky_orb::Controller::with_feed(true, self.engine.routine_feed()).ok();
                     } else if let Some(orb) = &self.floating {
                         orb.set_enabled(enabled);
                     }
@@ -1084,6 +1118,8 @@ impl App {
             "Pause a escuta local para editar estas configurações.".into()
         } else if self.page == 2 && self.settings.online && self.fish.dirty() && !self.error {
             "Clique em Salvar para aplicar a chave e o ID da voz.".into()
+        } else if self.page == 4 && !self.error {
+            self.routines.hint(&self.settings)
         } else if !self.status.is_empty() {
             self.status.clone()
         } else if self.page == 1 {
@@ -1228,7 +1264,11 @@ impl eframe::App for App {
         self.permission.dialog(ctx, &self.engine);
         ctx.request_repaint_after(Duration::from_millis(if self.mode.is_some() {
             33
-        } else if self.engine.playing() || self.downloading || self.permission.busy {
+        } else if self.engine.presenting()
+            || self.engine.playing()
+            || self.downloading
+            || self.permission.busy
+        {
             100
         } else {
             340

@@ -7,5 +7,6 @@ pub mod queries;
 pub mod reader;
 pub mod settings;
 pub use sky_jarvis_control as skydive;
+pub mod routines;
 pub mod speech;
 mod turn;

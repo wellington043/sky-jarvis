@@ -1,4 +1,6 @@
 mod anchor;
+mod badge;
+pub use badge::{Card, Feed};
 pub mod mesh;
 mod meter;
 mod window;
@@ -433,6 +435,7 @@ fn create_window(class: PCWSTR) -> Result<HWND> {
 
 #[derive(Default)]
 struct Flags {
+    feed: Feed,
     enabled: AtomicBool,
     stop: AtomicBool,
 }
@@ -445,7 +448,13 @@ pub struct Controller {
 
 impl Controller {
     pub fn start(enabled: bool) -> std::io::Result<Self> {
-        let flags = Arc::new(Flags::default());
+        Self::with_feed(enabled, Feed::default())
+    }
+    pub fn with_feed(enabled: bool, feed: Feed) -> std::io::Result<Self> {
+        let flags = Arc::new(Flags {
+            feed,
+            ..Flags::default()
+        });
         flags.enabled.store(enabled, Ordering::Release);
         let control = flags.clone();
         let worker = thread::Builder::new()
@@ -504,11 +513,21 @@ fn message_loop(hwnd: HWND, flags: Arc<Flags>) -> Result<()> {
     let mut message = MSG::default();
     let mut tracker = Tracker::default();
     let mut period = 0;
+    let mut badge = badge::Badge::new().ok();
     loop {
         if flags.stop.load(Ordering::Acquire) {
             return Ok(());
         }
         let next = refresh(hwnd, &flags, &mut tracker)?;
+        if let Some(view) = &mut badge {
+            if let Some((a, p, size)) = with_orb(|orb| (orb.anchor, orb.pos(), orb.layer.size)) {
+                if view.tick(&flags.feed, a, p, size).is_err() {
+                    view.hide();
+                }
+            } else {
+                view.hide();
+            }
+        }
         if period != next {
             if unsafe { SetTimer(Some(hwnd), TIMER, next, None) } == 0 {
                 return Err(Error::from_win32());

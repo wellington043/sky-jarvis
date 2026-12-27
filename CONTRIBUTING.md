@@ -11,7 +11,7 @@ $env:PATH = "$PWD\target\release;$env:PATH"
 cargo test --workspace --release --locked
 ```
 
-Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza nove frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
+Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza onze frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
 
 ```powershell
 cargo run --release --locked --example prepare
@@ -47,13 +47,15 @@ cargo test --bin sky-jarvis --release --locked consultas::tests::button_flow -- 
 | `src/permission.rs`, `src/bin/sky-jarvis-access.rs` | Interface de autorização e entrada do auxiliar separado |
 | `src/fish_form.rs`, `src/fish.rs` | Credenciais locais protegidas pelo Windows e cliente da Fish Audio |
 | `src/reader.rs`, `src/speech.rs` | Captura de janela, OCR, síntese e reprodução |
+| `src/routines.rs`, `src/engine/routine.rs` | Comandos, agendamento, prévia, consultas e narração dos blocos |
+| `src/rotinas.rs`, `orb/src/badge.rs` | Editor, apresentação no painel e cartões transparentes do Orb |
 | `src/settings.rs` | Preferências e perfil de voz locais |
 
-Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`.
+Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`. Para abrir Rotinas, use `--routines`. O parâmetro `--routine-preview` abre a prévia local silenciosa da primeira rotina.
 
 ## Capturas da interface
 
-Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 4 correspondem às páginas na ordem do menu.
+Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 5 correspondem às páginas na ordem do menu. Rotinas está no índice 4. Defina `SKY_JARVIS_PREVIEW=1` para capturar os cartões de exemplo. O modo de captura desabilita o agendador e o Orb flutuante.
 
 ```powershell
 $env:SKY_JARVIS_PAGE = "0"
@@ -62,6 +64,10 @@ cargo run --release --locked --features screenshot
 ```
 
 Com o recurso `screenshot`, defina `SKY_JARVIS_SIZE` como `small` ou `large` para conferir os tamanhos 960 × 680 e 1440 × 960. O tamanho inicial é 1120 × 744. Se o Skydive exigir autorização, defina `SKY_JARVIS_DIALOG=1` para incluir o aviso explicativo na captura. Essa opção não solicita elevação. Remova essas variáveis ao terminar e use dados sintéticos para demonstrar o progresso do treino.
+
+## Verificar rotinas
+
+Use `cargo test --workspace --release --locked routine` para testar frases, controles, falhas e bloqueios. O teste `editor_buttons` exercita a interface. Para testar os sete blocos sem reprodução, rode `cargo test --lib --release --locked live_routine_cards -- --ignored` com acesso aos serviços públicos. O teste ignorado `saved_schedule_survives_restart_without_firing_twice` exige que `SKY_JARVIS_HOME` aponte para uma pasta temporária ainda inexistente.
 
 ## Antes de enviar uma alteração
 

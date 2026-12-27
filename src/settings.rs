@@ -130,14 +130,14 @@ impl Training {
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(file: &str) -> Option<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(file: &str) -> Option<T> {
     let path = home().join(file);
     if fs::metadata(&path).ok()?.len() > 2_000_000 {
         return None;
     }
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
-fn write(file: &str, data: &impl Serialize) -> Result<()> {
+pub(crate) fn write(file: &str, data: &impl Serialize) -> Result<()> {
     let dir = home();
     fs::create_dir_all(&dir)?;
     atomic(&dir.join(file), &serde_json::to_vec_pretty(data)?)

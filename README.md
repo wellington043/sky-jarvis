@@ -8,11 +8,31 @@ O aplicativo é escrito em Rust, com interface nativa em egui. O reconhecimento 
 
 ## Usar o painel
 
-Na barra superior, clique em uma aba, arraste a seleção ou use **Tab** e as setas. Em **Visão geral**, a esfera reage ao nível do microfone durante a escuta. **Pausar escuta** interrompe o reconhecimento local e a leitura. Para fechar apenas o microfone do Skydive, use **Silenciar Skydive**.
+Na barra superior, clique em uma aba, arraste a seleção ou use **Tab** e as setas. Em **Início**, a esfera reage ao nível do microfone durante a escuta. **Pausar escuta** interrompe o reconhecimento local e a leitura. Para fechar apenas o microfone do Skydive, use **Silenciar Skydive**.
 
-Você pode consultar **Voz e leitura** e **Ajustes** enquanto a escuta está ativa. Para editar essas opções, clique em **Pausar escuta** no topo. Volte a **Visão geral** para reiniciar a escuta.
+Você pode consultar **Voz** e **Ajustes** enquanto a escuta está ativa. Para editar essas opções, clique em **Pausar escuta** no topo. Volte a **Início** para reiniciar a escuta.
 
 A interface usa uma implementação própria em Rust e egui inspirada nos [componentes do Liquid Glass UI](https://liquidglass.onemorethink.dev/docs). O cenário é gerado localmente. O efeito de vidro usa a textura desse cenário, sem capturar o desktop.
+
+## Rotinas e protocolo de bom dia
+
+Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje e a cotação do dólar. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
+
+![Editor de rotinas com frase, tratamento, narração, horário e sequência de blocos](docs/rotinas.png)
+
+1. Em **Consultas**, escolha a cidade para a previsão. Em **Voz**, escolha o serviço de narração.
+2. Em **Rotinas**, edite **Bom dia** ou clique em **Nova**. Informe a frase sem o nome de chamada. Deixe o tratamento vazio para omiti-lo.
+3. Ative os blocos desejados e use as setas para ordenar. Também estão disponíveis a previsão de amanhã, o euro e o bitcoin.
+4. Use **Prévia** para testar os cartões com exemplos, sem rede, microfone ou áudio. **Executar** usa a configuração em edição e consulta os serviços necessários. Se a narração estiver ativa, usa a voz selecionada. Com a Fish Audio, os textos dos blocos, inclusive o tratamento, vão para o serviço e podem consumir créditos.
+5. Clique em **Salvar** para aplicar à chamada por voz e ao agendamento. Para excluir uma rotina, selecione-a e confirme a exclusão. O editor mantém pelo menos uma rotina.
+
+![Prévia silenciosa com o cartão de clima e o resumo da sequência](docs/resumo.png)
+
+**Pular**, **Repetir** e **Encerrar** controlam a apresentação. Com a escuta local ativa, também é possível dizer “Pular”, “Repetir” ou “Encerrar resumo”. “Parar” continua reservado ao microfone do Skydive. Depois da apresentação, clique em qualquer item exibido no resumo para rever os detalhes sem repetir o áudio. Se faltar uma consulta, o respectivo cartão indica o problema e a rotina segue. Se a voz falhar, o resumo continua em silêncio.
+
+**Agendar rotina** vem desligado. Ao ativar, selecione os dias de segunda a domingo e o horário local no formato de 24 horas. Mantenha o computador ligado e o painel aberto. A escuta pode ficar pausada. O agendamento não acorda o computador, não recupera horários perdidos e não interrompe outra rotina, treino, teste ou leitura em andamento. O aplicativo registra a data e o minuto de cada disparo para evitar repetição ao reiniciar.
+
+As frases, o tratamento e a programação ficam em `routines.json` na pasta local das preferências. O controle de horários fica em `routine-times.json`. Não publique esses arquivos. O resumo da sessão fica em memória.
 
 ## Consultas diretas
 
@@ -29,7 +49,7 @@ Com a escuta local ativa, diga a chamada e a pergunta na mesma frase. Uma pausa 
 | “Jarvis, quanto está o dólar?” | Última cotação de compra em reais com data e hora |
 | “Jarvis, cotação do euro” ou “Jarvis, quanto vale o bitcoin?” | Cotação de compra do ativo escolhido em reais |
 
-O interruptor **Responder por voz** controla a reprodução automática para perguntas feitas por voz. Os resultados ficam na aba **Consultas**. A leitura do texto do Skydive tem um controle separado em **Voz e leitura**. Se a voz selecionada for da Fish Audio, o texto lido é enviado ao serviço e pode consumir créditos. **Testar chamada** reconhece a intenção sem consultar os serviços.
+O interruptor **Responder por voz** controla a reprodução automática para perguntas feitas por voz. Os resultados ficam na aba **Consultas**. A leitura do texto do Skydive tem um controle separado em **Voz**. Se a voz selecionada for da Fish Audio, o texto lido é enviado ao serviço e pode consumir créditos. **Testar chamada** reconhece a intenção sem consultar os serviços.
 
 O [Open-Meteo](https://open-meteo.com/en/docs) recebe o nome do município na busca e as coordenadas na previsão. A [AwesomeAPI](https://docs.awesomeapi.com.br/api-de-moedas) recebe os pares de moedas. Esses serviços não recebem o áudio ou a transcrição. O painel reutiliza as previsões por até 15 minutos e as cotações por até um minuto nas consultas por voz. Os botões solicitam uma nova consulta. O horário exibido é o informado pelo provedor e pode corresponder a uma data anterior.
 
@@ -49,7 +69,7 @@ A ação silencia o microfone do Skydive sem pressionar o botão de encerrar a t
 
 ## Orb flutuante
 
-Em **Visão geral**, **Orb flutuante** vem ligado. A esfera acompanha a barra de entrada do Skydive, mesmo com o painel do Sky Jarvis minimizado. Quando a barra desaparece, a esfera se oculta até a entrada voltar. Você pode desligar o Orb sem interromper a escuta ou a leitura. O painel lembra sua escolha.
+Em **Início**, **Orb flutuante** vem ligado. A esfera acompanha a barra de entrada do Skydive, mesmo com o painel do Sky Jarvis minimizado. Quando a barra desaparece, a esfera se oculta até a entrada voltar. Você pode desligar o Orb sem interromper a escuta ou a leitura. O painel lembra sua escolha.
 
 Arraste a esfera para ajustar a posição e dê dois cliques para centralizá-la novamente. Com o botão direito, ajuste o tamanho, a transparência e a rotação. Para experimentar a animação sem abrir o microfone, escolha **Simular fala por 6 segundos**.
 
@@ -70,10 +90,10 @@ Ao copiar o executável, mantenha ao lado dele o auxiliar `sky-jarvis-access.exe
 
 ## Primeiros passos
 
-1. Em **Visão geral**, clique em **Baixar modelo**. O download de aproximadamente 640 MiB ocorre uma vez. Em **Ajustes**, você pode verificar e reparar os arquivos.
+1. Em **Início**, clique em **Baixar modelo**. O download de aproximadamente 640 MiB ocorre uma vez. Em **Ajustes**, você pode verificar e reparar os arquivos.
 2. Escolha o microfone em **Ajustes**. Para usar o padrão do sistema, deixe a opção inicial. Se a voz baixa não for detectada, reduza o limiar. [Veja a tela de ajustes](docs/ajustes.png).
 3. Clique em **Testar chamada**, espere a indicação para falar e diga “Ei, Jarvis”. O resultado mostra a transcrição e o tempo de reconhecimento. O teste funciona sem o Skydive aberto.
-4. Se quiser personalizar a chamada, use **Treinar voz**. O treino é opcional.
+4. Se quiser personalizar a chamada, use **Treino**. O treino é opcional.
 5. Para controlar o Skydive, abra-o no Windows e clique em **Iniciar escuta**. Minimize o painel para usar outro aplicativo. Diga a chamada, faça uma pausa e aguarde a confirmação do microfone antes de ditar a tarefa.
 
 | Comando ou botão | Efeito |
@@ -87,7 +107,7 @@ O nome de ativação é configurável. Ao escolher “Luna”, por exemplo, diga
 
 ## Permissão para controlar o Skydive
 
-Se o Skydive estiver em um nível de integridade mais alto, o Windows pode impedir o acesso aos controles da janela mesmo com a permissão de microfone ativada. O Sky Jarvis compara os níveis dos dois processos e mostra **Autorizar acesso** em **Visão geral** quando detecta essa diferença.
+Se o Skydive estiver em um nível de integridade mais alto, o Windows pode impedir o acesso aos controles da janela mesmo com a permissão de microfone ativada. O Sky Jarvis compara os níveis dos dois processos e mostra **Autorizar acesso** em **Início** quando detecta essa diferença.
 
 ![Diálogo de autorização do auxiliar do Skydive](docs/acesso.png)
 
@@ -116,11 +136,11 @@ A voz padrão usa o sintetizador do Windows com preferência por português do B
 
 A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura de janela e o OCR do Windows para procurar texto na camada de respostas do Skydive. Com **Exigir o prefixo “Voz:”** marcado, só as respostas que começam com `Voz:` são encaminhadas para síntese. Desmarque essa opção para ler respostas comuns. Com Fish Audio, essa escolha permite enviar ao provedor o texto das respostas que passam pelo filtro local. O reconhecimento visual pode errar, omitir trechos e repetir texto. O filtro de informações sensíveis é parcial.
 
-A leitura funciona durante a escuta ativa. Confira o cartão **Voz e leitura** em **Visão geral** se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
+A leitura funciona durante a escuta ativa. Confira o cartão **Voz** em **Início** se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
 
 ### Fish Audio (opcional)
 
-1. Em **Voz e leitura**, selecione **Fish Audio**.
+1. Em **Voz**, selecione **Fish Audio**.
 2. Cole a chave em **Chave da API** sem o prefixo `Bearer`. O campo oculta o que você digita.
 3. Para manter uma voz específica, informe o **ID da voz**. Se deixar em branco, a voz pode variar. Use uma voz que tenha autorização para utilizar.
 4. Clique em **Salvar**. Use **Ouvir exemplo** para testar a síntese. Salvar não faz uma chamada à API.
@@ -135,7 +155,7 @@ A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exe
 
 ### Se a Fish Audio demorar ou falhar
 
-O cartão **Voz e leitura** e o rodapé mostram o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
+O cartão **Voz** e o rodapé mostram o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
 
 Se a transmissão cair depois de começar, o Sky Jarvis evita repetir a frase automaticamente. Uma recusa por chave, saldo ou limite de requisições também interrompe as tentativas automáticas. Confira o aviso no rodapé.
 

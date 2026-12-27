@@ -7,15 +7,43 @@ use windows::{
 };
 
 pub struct Layer {
-    dc: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-    pixels: *mut u8,
+    dib: Dib,
     canvas: Canvas,
     pub size: i32,
 }
 impl Layer {
     pub fn new(size: i32) -> Result<Self> {
+        Ok(Self {
+            dib: Dib::new(size, size)?,
+            canvas: Canvas::new(size as usize),
+            size,
+        })
+    }
+    pub fn paint(
+        &mut self,
+        hwnd: HWND,
+        placement: (Point, Anchor),
+        time: f32,
+        pulse: Pulse,
+        transparency: u8,
+        spin_seconds: f64,
+    ) -> Result<()> {
+        let (pos, anchor) = placement;
+        let clip = anchor.clip(pos, self.size);
+        let data = self.canvas.draw(time, pulse, transparency, spin_seconds);
+        self.dib.update(hwnd, pos, data, clip, 255)
+    }
+}
+pub struct Dib {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    pixels: *mut u8,
+    width: i32,
+    height: i32,
+}
+impl Dib {
+    pub fn new(width: i32, height: i32) -> Result<Self> {
         unsafe {
             let dc = CreateCompatibleDC(None);
             if dc.is_invalid() {
@@ -24,8 +52,8 @@ impl Layer {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: size,
-                    biHeight: -size,
+                    biWidth: width,
+                    biHeight: -height,
                     biPlanes: 1,
                     biBitCount: 32,
                     biCompression: BI_RGB.0,
@@ -53,27 +81,26 @@ impl Layer {
                 bitmap,
                 previous,
                 pixels: buffer.cast(),
-                canvas: Canvas::new(size as usize),
-                size,
+                width,
+                height,
             })
         }
     }
-    pub fn paint(
-        &mut self,
+    pub fn update(
+        &self,
         hwnd: HWND,
-        placement: (Point, Anchor),
-        time: f32,
-        pulse: Pulse,
-        transparency: u8,
-        spin_seconds: f64,
+        pos: Point,
+        data: &[u8],
+        clip: RECT,
+        opacity: u8,
     ) -> Result<()> {
-        let (pos, anchor) = placement;
-        let clip = anchor.clip(pos, self.size);
-        let data = self.canvas.draw(time, pulse, transparency, spin_seconds);
+        if data.len() != self.width as usize * self.height as usize * 4 {
+            return Err(Error::from(E_INVALIDARG));
+        }
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: opacity,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         // The Vec and DIB have the same dimensions and four bytes per pixel.
@@ -82,7 +109,7 @@ impl Layer {
             pixels.copy_from_slice(data);
             if clip.right > clip.left {
                 for row in clip.top..clip.bottom {
-                    let start = (row * self.size + clip.left) as usize * 4;
+                    let start = (row * self.width + clip.left) as usize * 4;
                     pixels[start..start + (clip.right - clip.left) as usize * 4].fill(0);
                 }
             }
@@ -91,8 +118,8 @@ impl Layer {
                 None,
                 Some(&POINT { x: pos.x, y: pos.y }),
                 Some(&SIZE {
-                    cx: self.size,
-                    cy: self.size,
+                    cx: self.width,
+                    cy: self.height,
                 }),
                 Some(self.dc),
                 Some(&POINT::default()),
@@ -103,7 +130,7 @@ impl Layer {
         }
     }
 }
-impl Drop for Layer {
+impl Drop for Dib {
     fn drop(&mut self) {
         unsafe {
             let _ = SelectObject(self.dc, self.previous);

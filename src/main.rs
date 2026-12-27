@@ -4,6 +4,7 @@ mod fish_form;
 mod glass;
 mod paint;
 mod permission;
+mod rotinas;
 mod sky;
 mod ui;
 use eframe::egui;

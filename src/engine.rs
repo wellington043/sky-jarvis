@@ -1,4 +1,5 @@
 //! Audio and automation run away from the UI. A generation invalidates in-flight work.
+mod routine;
 use crate::{
     audio::{self, Signature},
     commands::{Command, classify, clean},
@@ -11,6 +12,7 @@ use crate::{
     turn::Turn,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use routine::Presentation;
 use std::{
     sync::{
         Arc, Mutex,
@@ -47,6 +49,7 @@ pub enum Event {
 }
 #[derive(Default)]
 struct Signals {
+    hub: routine::Hub,
     generation: AtomicU64,
     voice: AtomicU64,
     level: AtomicU32,
@@ -89,6 +92,7 @@ impl Recovery {
     }
 }
 struct Utterance {
+    completion: Option<Sender<Result<(), String>>>,
     turn: Option<u64>,
     ticket: u64,
     text: String,
@@ -134,6 +138,7 @@ impl Session {
             || self
                 .speech
                 .try_send(Utterance {
+                    completion: None,
                     ticket,
                     text,
                     prefs: prefs.clone(),
@@ -342,6 +347,12 @@ impl Default for Engine {
                 state.audible.store(false, SeqCst);
                 state.playing.store(false, SeqCst);
                 state.finish(job.turn.take());
+                if let Some(tx) = job.completion.take() {
+                    if state.voice.load(SeqCst) == job.ticket {
+                        let _ = tx.send(result.map_err(|e| e.to_string()));
+                    }
+                    continue;
+                }
                 if state.voice.load(SeqCst) == job.ticket {
                     match result {
                         Ok(()) => {
@@ -376,6 +387,7 @@ impl Default for Engine {
 }
 impl Drop for Engine {
     fn drop(&mut self) {
+        self.signals.hub.shutdown.store(true, SeqCst);
         self.stop();
     }
 }
@@ -471,6 +483,7 @@ impl Engine {
         }
     }
     pub fn silence(&self) {
+        self.control_routine(crate::routines::Action::Stop);
         self.signals.voice.fetch_add(1, SeqCst);
         self.forget();
     }
@@ -492,6 +505,7 @@ impl Engine {
         self.session().act(Command::Mute, FollowUp::Always, 15);
     }
     pub fn stop(&self) {
+        self.signals.hub.testing.store(false, SeqCst);
         self.signals.generation.fetch_add(1, SeqCst);
         self.signals.turn.lock().unwrap().take();
         self.silence();
@@ -508,6 +522,7 @@ impl Engine {
     }
     pub fn start(&self, mode: Mode, prefs: Settings, training: Training) {
         self.stop();
+        self.signals.hub.testing.store(mode != Mode::Live, SeqCst);
         let s = self.session();
         let model = self.model.clone();
         thread::spawn(move || {
@@ -643,7 +658,16 @@ fn listen(
             s.send(Event::Sample(sig, text));
             break;
         }
+        // Exact presentation controls must work while the voice is playing.
         if mode == Mode::Live
+            && (start >= echo_until
+                || s.signals.hub.running() && crate::routines::action(&text).is_some())
+            && s.routine_voice(&text, &prefs)
+        {
+            continue;
+        }
+        if mode == Mode::Live
+            && !s.signals.hub.running()
             && start >= echo_until
             && let Some(q) = queries::recognize(&text, &prefs.wake)
         {
@@ -661,6 +685,7 @@ fn listen(
             break;
         }
         match cmd.allowed(mode == Mode::Live, start < echo_until) {
+            Command::Wake if s.signals.hub.running() => {}
             Command::Other => {}
             action => s.act(action, prefs.follow_up, prefs.idle_seconds),
         }
@@ -727,6 +752,7 @@ mod recovery_tests {
             *engine.signals.recovery.lock().unwrap() = Some(Recovery {
                 at: Instant::now(),
                 job: Utterance {
+                    completion: None,
                     turn: None,
                     ticket: 0,
                     text: "Resposta simulada".into(),
@@ -754,6 +780,7 @@ mod recovery_tests {
     fn recovery_expires_and_is_bound_to_the_active_voice_ticket() {
         let mut failed = Recovery {
             job: Utterance {
+                completion: None,
                 turn: None,
                 ticket: 7,
                 text: "Texto de teste".into(),
