@@ -96,7 +96,8 @@ impl Recovery {
     }
 }
 struct Utterance {
-    completion: Option<Sender<Result<(), String>>>,
+    routine: Option<crate::fish::RoutineAudio>,
+    completion: Option<Sender<Result<()>>>,
     turn: Option<u64>,
     ticket: u64,
     text: String,
@@ -142,6 +143,7 @@ impl Session {
             || self
                 .speech
                 .try_send(Utterance {
+                    routine: None,
                     completion: None,
                     ticket,
                     text,
@@ -341,19 +343,26 @@ impl Default for Engine {
                 state.recovery.lock().unwrap().take();
                 state.playing.store(true, SeqCst);
                 let result = speech::in_apartment(|| {
-                    speech::play(&job.text, &job.prefs, &state.voice, job.ticket, |stage| {
-                        if state.voice.load(SeqCst) == job.ticket {
-                            state.audible.store(stage == speech::Stage::Playing, SeqCst);
-                            let _ = events.send((0, Event::Voice(stage)));
-                        }
-                    })
+                    speech::play(
+                        &job.text,
+                        &job.prefs,
+                        &state.voice,
+                        job.ticket,
+                        job.routine.take(),
+                        |stage| {
+                            if state.voice.load(SeqCst) == job.ticket {
+                                state.audible.store(stage == speech::Stage::Playing, SeqCst);
+                                let _ = events.send((0, Event::Voice(stage)));
+                            }
+                        },
+                    )
                 });
                 state.audible.store(false, SeqCst);
                 state.playing.store(false, SeqCst);
                 state.finish(job.turn.take());
                 if let Some(tx) = job.completion.take() {
                     if state.voice.load(SeqCst) == job.ticket {
-                        let _ = tx.send(result.map_err(|e| e.to_string()));
+                        let _ = tx.send(result);
                     }
                     continue;
                 }
@@ -828,6 +837,7 @@ mod recovery_tests {
             *engine.signals.recovery.lock().unwrap() = Some(Recovery {
                 at: Instant::now(),
                 job: Utterance {
+                    routine: None,
                     completion: None,
                     turn: None,
                     ticket: 0,
@@ -856,6 +866,7 @@ mod recovery_tests {
     fn recovery_expires_and_is_bound_to_the_active_voice_ticket() {
         let mut failed = Recovery {
             job: Utterance {
+                routine: None,
                 completion: None,
                 turn: None,
                 ticket: 7,

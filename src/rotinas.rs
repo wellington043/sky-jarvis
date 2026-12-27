@@ -692,9 +692,7 @@ impl Editor {
                 },
             );
         }
-        if let Some(link) = current.and_then(|item| item.link.as_ref())
-            && v.note.is_empty()
-        {
+        if let Some(link) = current.and_then(|item| item.link.as_ref()) {
             if button(
                 ui,
                 r(ax, y + 456., width, 38.),
@@ -715,15 +713,15 @@ impl Editor {
             } else {
                 "Dados e horários de cada fonte aparecem no cartão."
             };
-            label(
-                ui,
-                ax,
-                y + 475.,
-                width,
-                note,
-                14.,
+            let message = ui.painter().layout(
+                note.to_owned(),
+                FontId::proportional(14.),
                 if v.note.is_empty() { MUTED } else { RED },
+                width,
             );
+            ui.painter()
+                .with_clip_rect(r(ax, y + 445., width, 65.))
+                .galley(pos2(ax, y + 475. - message.size().y * 0.5), message, WHITE);
         }
         let bw = (width - 12.) / 2.;
         if v.active {

@@ -162,9 +162,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
-type Audio = Box<dyn Read + Send + Sync>;
-#[derive(Clone, Copy)]
-enum Problem {
+pub(crate) type Audio = Box<dyn Read + Send + Sync>;
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Problem {
+    Scope,
     Timeout,
     Dns,
     Connect,
@@ -173,6 +174,16 @@ enum Problem {
     Content,
     Empty,
     Proxy,
+}
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+impl std::error::Error for Problem {}
+
+pub(crate) fn transient(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<Problem>().is_some_and(|p| p.transient())
 }
 impl Problem {
     fn from_io(error: &std::io::Error) -> Self {
@@ -188,6 +199,14 @@ impl Problem {
     fn from_http(error: ureq::Error) -> Self {
         use std::error::Error;
         match error {
+            ureq::Error::Status(403, r)
+                if matches!(
+                    r.header("x-fish-error-code"),
+                    Some("insufficient_scope" | "api_key_scope_forbidden")
+                ) =>
+            {
+                Self::Scope
+            }
             ureq::Error::Status(code, _) => Self::Http(code),
             ureq::Error::Transport(error) => match error.kind() {
                 ureq::ErrorKind::Dns => Self::Dns,
@@ -214,6 +233,7 @@ impl Problem {
     }
     fn message(self) -> String {
         let detail = match self {
+            Self::Scope => "Fish Audio · 403. Em Voz, salve uma chave com tts:write.",
             Self::Timeout => "A Fish Audio não enviou áudio a tempo.",
             Self::Dns => "Não foi possível localizar api.fish.audio. Verifique o DNS.",
             Self::Proxy => "O proxy bloqueou o acesso à Fish Audio.",
@@ -221,7 +241,8 @@ impl Problem {
             Self::Io => "A conexão com a Fish Audio foi interrompida.",
             Self::Content => "A Fish Audio retornou um formato de áudio inesperado.",
             Self::Empty => "A Fish Audio devolveu áudio vazio.",
-            Self::Http(401 | 403) => "Confira a chave e o acesso à voz.",
+            Self::Http(401) => "Confira a chave da API em Voz.",
+            Self::Http(403) => "Confira as permissões da chave e da voz.",
             Self::Http(402) => "Confira o saldo da conta.",
             Self::Http(400 | 404 | 422) => "Confira o ID da voz e o modelo.",
             Self::Http(429) => "Limite de uso atingido. Aguarde antes de tentar novamente.",
@@ -243,13 +264,21 @@ fn request(
     attempt: u32,
 ) -> std::result::Result<Audio, Problem> {
     let header = Zeroizing::new(format!("Bearer {}", credentials.key.as_str()));
-    let client = crate::model::https()
-        .map_err(|_| Problem::Connect)?
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(6))
-        .timeout_write(Duration::from_secs(6))
-        .timeout_read(Duration::from_secs(if attempt == 1 { 6 } else { 18 }))
-        .build();
+    // Reuse each timeout profile's connection pool. Keep the TLS configuration and origin fixed.
+    static AGENTS: [std::sync::OnceLock<ureq::Agent>; 2] =
+        [const { std::sync::OnceLock::new() }; 2];
+    let slot = &AGENTS[usize::from(attempt > 1)];
+    if slot.get().is_none() {
+        let client = crate::model::https()
+            .map_err(|_| Problem::Connect)?
+            .redirects(0)
+            .timeout_connect(Duration::from_secs(5))
+            .timeout_write(Duration::from_secs(5))
+            .timeout_read(Duration::from_secs(if attempt == 1 { 7 } else { 9 }))
+            .build();
+        let _ = slot.set(client);
+    }
+    let client = slot.get().ok_or(Problem::Connect)?;
     let response = client
         .post("https://api.fish.audio/v1/tts")
         .set("model", "s3-pro-free")
@@ -332,7 +361,8 @@ fn transfer(
             return Ok(());
         }
         if started {
-            bail!("A transmissão da Fish Audio parou durante a leitura. O trecho não foi repetido.")
+            return Err(anyhow::Error::new(failure)
+                .context(format!("{failure} Áudio parcial, sem repetição.")));
         }
         if attempt == 2 || !failure.transient() {
             let suffix = if attempt == 2 {
@@ -340,7 +370,7 @@ fn transfer(
             } else {
                 ""
             };
-            bail!("{}{suffix}", failure.message());
+            return Err(anyhow::Error::new(failure).context(format!("{failure}{suffix}")));
         }
         if !send(Packet::Retry) {
             return Ok(());
@@ -348,6 +378,113 @@ fn transfer(
         delay();
     }
     Ok(())
+}
+
+type Fingerprint = [u8; 32];
+
+struct Clip {
+    id: Fingerprint,
+    saved: std::time::Instant,
+    pcm: Zeroizing<Vec<f32>>,
+}
+
+#[derive(Default)]
+struct Cache {
+    entries: std::collections::VecDeque<Clip>,
+}
+impl Cache {
+    // 12 MiB at most per process. Never persist speech or the original text.
+    const CAP: usize = 3 * 1024 * 1024;
+    fn get(&mut self, id: Fingerprint) -> Option<Vec<f32>> {
+        self.entries
+            .retain(|v| v.saved.elapsed() < Duration::from_secs(1200));
+        self.entries
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.pcm.to_vec())
+    }
+    fn put(&mut self, id: Fingerprint, pcm: Zeroizing<Vec<f32>>) {
+        if pcm.is_empty() || pcm.len() > Self::CAP {
+            return;
+        }
+        let mut total = self.entries.iter().map(|e| e.pcm.len()).sum::<usize>() + pcm.len();
+        while total > Self::CAP || self.entries.len() >= 24 {
+            let Some(old) = self.entries.pop_front() else {
+                break;
+            };
+            total -= old.pcm.len();
+        }
+        self.entries.push_back(Clip {
+            id,
+            saved: std::time::Instant::now(),
+            pcm,
+        });
+    }
+}
+
+impl Credentials {
+    fn cache_key(&self, text: &str) -> Fingerprint {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(self.key.as_bytes());
+        h.update([0]);
+        h.update(self.voice.as_bytes());
+        h.update([0]);
+        h.update(text.as_bytes());
+        h.finalize().into()
+    }
+}
+
+fn render(
+    pool: &mut Cache,
+    key: Option<Fingerprint>,
+    open: impl FnMut(u32) -> std::result::Result<Audio, Problem>,
+    mut send: impl FnMut(Packet) -> bool,
+    live: impl Fn() -> bool,
+    delay: impl Fn(),
+) -> Result<()> {
+    if !live() {
+        return Ok(());
+    }
+    if let Some(id) = key
+        && let Some(samples) = pool.get(id)
+    {
+        send(Packet::Pcm(samples));
+        return Ok(());
+    }
+    let mut pcm = Zeroizing::new(Vec::new());
+    let mut delivered = true;
+    transfer(
+        open,
+        |p| {
+            if key.is_some()
+                && let Packet::Pcm(samples) = &p
+            {
+                pcm.extend_from_slice(samples);
+            }
+            delivered = send(p);
+            delivered
+        },
+        &live,
+        delay,
+    )?;
+    if delivered
+        && live()
+        && let Some(id) = key
+    {
+        pool.put(id, pcm);
+    }
+    Ok(())
+}
+
+// Serialize synthesis even when a previous card was skipped. The lock never
+// covers playback and a queued request checks its cancellation before opening.
+static POOL: std::sync::LazyLock<std::sync::Mutex<Cache>> =
+    std::sync::LazyLock::new(Default::default);
+
+pub(crate) struct RoutineAudio {
+    pub downloaded: Arc<AtomicBool>,
+    pub prepared: Option<Stream>,
 }
 
 pub(crate) struct Stream {
@@ -360,24 +497,54 @@ impl Drop for Stream {
     }
 }
 
-pub(crate) fn stream(text: &str) -> Result<Stream> {
+pub(crate) fn stream(text: &str, reusable: bool) -> Result<Stream> {
     let credentials = match read(&settings::home().join(FILE))? {
         Some(saved) => saved,
         None => from_env()?,
     };
-    let (tx, packets) = mpsc::sync_channel(6);
+    let key = reusable.then(|| credentials.cache_key(text));
+    let text = Zeroizing::new(text.to_owned());
+    spawn_stream(key, move |n| request(&credentials, &text, n))
+}
+
+pub(crate) fn spawn_stream(
+    key: Option<Fingerprint>,
+    open: impl FnMut(u32) -> std::result::Result<Audio, Problem> + Send + 'static,
+) -> Result<Stream> {
+    // transfer() already caps decoded audio at 3 million samples. Coalesce
+    // short reads into packets of at least 960 samples, plus a final tail.
+    // A prefetched clip may have no consumer yet and must never block POOL.
+    let (tx, packets) = mpsc::channel();
+
     let live = Arc::new(AtomicBool::new(true));
     let running = live.clone();
-    let text = text.to_owned();
     std::thread::Builder::new()
         .name("fish-stream".into())
         .spawn(move || {
-            let result = transfer(
-                |n| request(&credentials, &text, n),
-                |packet| tx.send(packet).is_ok(),
+            let mut cache = POOL.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pending = Vec::new();
+            let result = render(
+                &mut cache,
+                key,
+                open,
+                |packet| {
+                    let Packet::Pcm(samples) = packet else {
+                        return tx.send(packet).is_ok();
+                    };
+                    if pending.is_empty() && samples.len() >= 960 {
+                        return tx.send(Packet::Pcm(samples)).is_ok();
+                    }
+                    pending.extend(samples);
+                    pending.len() < 960
+                        || tx.send(Packet::Pcm(std::mem::take(&mut pending))).is_ok()
+                },
                 || running.load(Ordering::Acquire),
                 || std::thread::sleep(Duration::from_millis(350)),
             );
+            drop(cache);
+            if !pending.is_empty() && running.load(Ordering::Acquire) {
+                let _ = tx.send(Packet::Pcm(pending));
+            }
             let _ = tx.send(Packet::End(result));
         })?;
     Ok(Stream { packets, live })
@@ -438,6 +605,173 @@ mod tests {
 mod stream_tests {
     use super::*;
     use std::io::{self, Cursor};
+
+    #[test]
+    fn permission_error_points_to_synthesis_and_never_retries() {
+        let mut attempts = 0;
+        let (_, r) = run(|_| {
+            attempts += 1;
+            let response =
+                "HTTP/1.1 403 Forbidden\r\nx-fish-error-code: insufficient_scope\r\n\r\n"
+                    .parse::<ureq::Response>()
+                    .unwrap();
+            Err(Problem::from_http(ureq::Error::Status(403, response)))
+        });
+        assert_eq!(attempts, 1);
+        assert!(r.unwrap_err().to_string().contains("tts:write"));
+    }
+
+    #[test]
+    fn a_broken_stream_keeps_the_cause_without_replaying() {
+        struct Lost;
+        impl Read for Lost {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        }
+        let mut calls = 0;
+        let (_, err) = run(|_| {
+            calls += 1;
+            Ok(Box::new(Cursor::new(vec![0, 32]).chain(Lost)))
+        });
+        assert_eq!(calls, 1);
+        assert!(err.unwrap_err().to_string().contains("tempo"));
+    }
+
+    #[test]
+    fn completed_public_card_reuses_only_the_same_voice_profile() {
+        let mut pool = Cache::default();
+        let mut calls = 0;
+        let mut play = |key: &str, voice: &str, public: bool| {
+            let c = Credentials::new(key, voice).unwrap();
+            let mut audio = vec![];
+            render(
+                &mut pool,
+                public.then(|| c.cache_key("Bom dia.")),
+                |_| {
+                    calls += 1;
+                    Ok(Box::new(Cursor::new(vec![0u8, 64, 0, 128])))
+                },
+                |p| {
+                    if let Packet::Pcm(samples) = p {
+                        audio.extend(samples)
+                    }
+                    true
+                },
+                || true,
+                || {},
+            )
+            .unwrap();
+            assert_eq!(audio, vec![0.5, -1.0]);
+        };
+        play("demo-a", "v1", true);
+        play("demo-a", "v1", true);
+        play("demo-b", "v1", true);
+        play("demo-b", "v2", true);
+        play("demo-b", "v2", false);
+        play("demo-b", "v2", false);
+        assert_eq!(calls, 5);
+    }
+
+    #[test]
+    fn partial_or_cancelled_audio_never_enters_cache() {
+        let mut pool = Cache::default();
+        for finish in [false, true] {
+            let _ = render(
+                &mut pool,
+                Some([7; 32]),
+                |_| {
+                    Ok(Box::new(Cursor::new(if finish {
+                        vec![0, 64, 1]
+                    } else {
+                        vec![0, 64]
+                    })))
+                },
+                |_| finish,
+                || true,
+                || {},
+            );
+        }
+        let mut samples = vec![];
+        render(
+            &mut pool,
+            Some([7; 32]),
+            |_| Ok(Box::new(Cursor::new(vec![0, 128]))),
+            |p| {
+                if let Packet::Pcm(s) = p {
+                    samples.extend(s)
+                }
+                true
+            },
+            || true,
+            || {},
+        )
+        .unwrap();
+        assert_eq!(samples, vec![-1.]);
+    }
+
+    #[test]
+    fn a_long_prepared_clip_releases_the_network_before_playback() {
+        // 20 seconds of PCM, over 100 reads. The next voice job must not
+        // depend on anybody draining a future card's playback queue.
+        let (tx, done) = mpsc::channel();
+        struct Eof(mpsc::Sender<()>);
+        impl Read for Eof {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                let _ = self.0.send(());
+                Ok(0)
+            }
+        }
+        let upcoming = spawn_stream(None, move |_| {
+            Ok(Box::new(
+                Cursor::new(vec![0; 960_000]).chain(Eof(tx.clone())),
+            ))
+        })
+        .unwrap();
+        let mut sizes = vec![];
+        done.recv_timeout(Duration::from_secs(2))
+            .expect("unplayed prefetched audio stalled the network worker");
+        while let Ok(p) = upcoming.packets.recv_timeout(Duration::from_secs(1)) {
+            if let Packet::Pcm(v) = p {
+                sizes.push(v.len());
+            }
+        }
+        assert_eq!(sizes.iter().sum::<usize>(), 480000);
+    }
+    #[test]
+    fn replay_uses_cached_samples_without_opening_a_connection() {
+        use std::time::Instant;
+        let key = Credentials::new("offline-profile", "synthetic")
+            .unwrap()
+            .cache_key("Bom dia.");
+        let pcm: Vec<u8> = (0..120000i32)
+            .flat_map(|i| (i as i16).to_le_bytes())
+            .collect();
+        let read_all = |stream: Stream| {
+            let mut output = vec![];
+            loop {
+                match stream.packets.recv_timeout(Duration::from_secs(3)).unwrap() {
+                    Packet::Pcm(samples) => output.extend(samples),
+                    Packet::End(result) => {
+                        result.unwrap();
+                        return output;
+                    }
+                    Packet::Retry => panic!("unexpected retry"),
+                }
+            }
+        };
+        let cold = read_all(
+            spawn_stream(Some(key), move |_| Ok(Box::new(Cursor::new(pcm.clone())))).unwrap(),
+        );
+        assert_eq!(cold.len(), 120000);
+        let t = Instant::now();
+        let warm =
+            read_all(spawn_stream(Some(key), |_| panic!("unexpected network access")).unwrap());
+        let elapsed = t.elapsed();
+        assert_eq!(cold, warm);
+        eprintln!("5 s synthetic PCM from memory in {elapsed:?}");
+    }
+
     fn run<F>(open: F) -> (Vec<Packet>, Result<()>)
     where
         F: FnMut(u32) -> std::result::Result<Audio, Problem>,

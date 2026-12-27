@@ -135,11 +135,12 @@ pub enum Stage {
     Playing,
     Complete,
 }
-pub fn play(
+pub(crate) fn play(
     text: &str,
     prefs: &Settings,
     cancel: &AtomicU64,
     ticket: u64,
+    mut routine: Option<crate::fish::RoutineAudio>,
     status: impl Fn(Stage),
 ) -> Result<()> {
     let current = || cancel.load(Ordering::Acquire) == ticket;
@@ -194,37 +195,25 @@ pub fn play(
         _ => bail!("A saída de som não aceita esse formato."),
     };
     stream.play()?;
+    let mut transmission = Ok(());
     if prefs.online {
-        use crate::fish::Packet;
         if !current() {
             return Ok(());
         }
         status(Stage::Contacting);
-        let network = crate::fish::stream(text)?;
-        let mut received = false;
-        let start = Instant::now();
-        while current() {
-            ensure!(healthy(), "O Windows interrompeu a saída de áudio.");
-            ensure!(
-                start.elapsed() < Duration::from_secs(130),
-                "A transmissão de voz excedeu o tempo máximo."
-            );
-            match network.packets.recv_timeout(Duration::from_millis(40)) {
-                Ok(Packet::Retry) => status(Stage::Retrying),
-                Ok(Packet::Pcm(chunk)) => {
-                    queue.lock().unwrap().extend(chunk);
-                    if !received {
-                        status(Stage::Playing);
-                        received = true;
-                    }
-                }
-                Ok(Packet::End(result)) => {
-                    result?;
-                    break;
-                }
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => bail!("A conexão de voz foi encerrada."),
-            }
+        let network = match routine.as_mut().and_then(|job| job.prepared.take()) {
+            Some(prepared) => prepared,
+            None => crate::fish::stream(text, routine.is_some())?,
+        };
+        transmission = pump(&network.packets, &queue, current, healthy, &status);
+        if transmission.is_err() && queue.lock().unwrap().is_empty() {
+            return transmission;
+        }
+        if transmission.is_ok()
+            && current()
+            && let Some(job) = &routine
+        {
+            job.downloaded.store(true, Ordering::Release);
         }
     } else {
         status(Stage::Playing);
@@ -238,5 +227,103 @@ pub fn play(
     if current() {
         std::thread::sleep(Duration::from_millis(140));
     }
+    transmission
+}
+
+fn pump(
+    packets: &std::sync::mpsc::Receiver<crate::fish::Packet>,
+    queue: &Queue,
+    current: impl Fn() -> bool,
+    healthy: impl Fn() -> bool,
+    status: impl Fn(Stage),
+) -> Result<()> {
+    use crate::fish::Packet;
+    // Network reads can split a syllable into tiny packets. Hold just
+    // 120 ms at 24 kHz before exposing samples to the device callback.
+    const START_SAMPLES: usize = 2880;
+    let mut priming = Some(Vec::new());
+    let start = Instant::now();
+    while current() {
+        ensure!(healthy(), "O Windows interrompeu a saída de áudio.");
+        ensure!(
+            start.elapsed() < Duration::from_secs(130),
+            "A transmissão de voz excedeu o tempo máximo."
+        );
+        match packets.recv_timeout(Duration::from_millis(40)) {
+            Ok(Packet::Retry) => status(Stage::Retrying),
+            Ok(Packet::Pcm(chunk)) => {
+                if let Some(buffer) = &mut priming {
+                    buffer.extend(chunk);
+                    if buffer.len() >= START_SAMPLES {
+                        queue.lock().unwrap().extend(std::mem::take(buffer));
+                        priming = None;
+                        status(Stage::Playing);
+                    }
+                } else {
+                    queue.lock().unwrap().extend(chunk);
+                }
+            }
+            Ok(Packet::End(result)) => {
+                result?;
+                if let Some(buffer) = priming
+                    && !buffer.is_empty()
+                    && current()
+                {
+                    queue.lock().unwrap().extend(buffer);
+                    status(Stage::Playing);
+                }
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => bail!("A conexão de voz foi encerrada."),
+        }
+    }
+
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fish::Packet;
+    use std::{cell::RefCell, sync::mpsc};
+
+    #[test]
+    fn tiny_network_packets_do_not_start_an_empty_playback_buffer() {
+        let (tx, rx) = mpsc::channel();
+        for n in [120, 2800, 800, 4800] {
+            tx.send(Packet::Pcm(vec![0.5; n])).unwrap();
+        }
+        tx.send(Packet::End(Ok(()))).unwrap();
+        let queue = Queue::default();
+        let started = RefCell::new(Vec::new());
+        pump(
+            &rx,
+            &queue,
+            || true,
+            || true,
+            |s| {
+                if s == Stage::Playing {
+                    started.borrow_mut().push(queue.lock().unwrap().len())
+                }
+            },
+        )
+        .unwrap();
+        let loaded = started.into_inner();
+        assert_eq!(loaded.len(), 1);
+        assert!((2400..8520).contains(&loaded[0]));
+        assert_eq!(queue.lock().unwrap().len(), 8520);
+    }
+
+    #[test]
+    fn short_clip_flushes_once_but_cancelled_clip_stays_silent() {
+        for active in [false, true] {
+            let (tx, rx) = mpsc::channel();
+            tx.send(Packet::Pcm(vec![0.25; 900])).unwrap();
+            tx.send(Packet::End(Ok(()))).unwrap();
+            let queue = Queue::default();
+            pump(&rx, &queue, || active, || true, |_| {}).unwrap();
+            assert_eq!(queue.lock().unwrap().len(), if active { 900 } else { 0 });
+        }
+    }
 }

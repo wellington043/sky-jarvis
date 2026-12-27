@@ -1137,11 +1137,15 @@ impl App {
         } else if orb_failed {
             "Falha no Orb. Feche outra instância e reative o Orb flutuante.".to_owned()
         } else if self.engine.playing() && self.voice_stage == Stage::Retrying {
-            "A Fish Audio não respondeu na primeira tentativa. Tentando com a mesma voz…".into()
+            "Nova tentativa com a mesma voz da Fish Audio…".into()
         } else if self.engine.playing() && self.voice_stage == Stage::Contacting {
-            "Aguardando o primeiro trecho de áudio da Fish Audio…".into()
+            "Aguardando áudio da Fish Audio…".into()
         } else if self.engine.playing() && self.voice_stage == Stage::Playing {
-            "Reproduzindo a resposta…".into()
+            if self.engine.presenting() {
+                "Narrando o resumo…".into()
+            } else {
+                "Reproduzindo a resposta…".into()
+            }
         } else if self.downloading {
             format!(
                 "Preparando o modelo   ·   {:.0}%",

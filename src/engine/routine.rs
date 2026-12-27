@@ -128,6 +128,15 @@ impl Session {
         true
     }
     fn begin_routine(&self, r: Routine, prefs: Settings, preview: bool) -> Result<()> {
+        self.launch(r, prefs, preview, |text| crate::fish::stream(text, true))
+    }
+    fn launch(
+        &self,
+        r: Routine,
+        prefs: Settings,
+        preview: bool,
+        prepare: impl Fn(&str) -> Result<crate::fish::Stream> + Send + 'static,
+    ) -> Result<()> {
         r.validate(&prefs.wake)?;
         ensure!(
             self.signals.dialog.load(SeqCst) == 0,
@@ -160,7 +169,7 @@ impl Session {
         let s = self.clone();
         self.send(Event::Status(format!("{} em andamento.", r.phrase)));
         thread::spawn(move || {
-            let finished = s.present(&r, &prefs, preview, rx);
+            let finished = s.present(&r, &prefs, preview, rx, prepare);
             let hub = &s.signals.hub;
             let mut state = hub.state.lock().unwrap();
             hub.feed.show(None);
@@ -189,6 +198,7 @@ impl Session {
         prefs: &Settings,
         preview: bool,
         controls: Receiver<Action>,
+        prepare: impl Fn(&str) -> Result<crate::fish::Stream>,
     ) -> bool {
         use crate::routines::Block;
         let (data, results) = mpsc::channel();
@@ -226,6 +236,9 @@ impl Session {
         let mut group = 0;
         let mut slide = 0;
         let mut sound = r.speak && !preview;
+        let mut consecutive_failures = 0;
+        let mut fish_available = true;
+        let mut ahead = None;
         let wait = || match controls.recv_timeout(Duration::from_millis(65)) {
             Ok(a) => Some(a),
             Err(RecvTimeoutError::Disconnected) => Some(Action::Stop),
@@ -269,7 +282,8 @@ impl Session {
                 }
             }
             let batch = cards[group].as_ref().unwrap();
-            let item = &batch[slide];
+            let group_size = batch.len();
+            let item = batch[slide].clone();
             let total = {
                 let mut state = hub.state.lock().unwrap();
                 let v = &mut state.view;
@@ -297,11 +311,16 @@ impl Session {
             let shown = Instant::now();
             let ticket = self.signals.voice.load(SeqCst);
             let mut done = None;
+            let mut online = false;
+            let downloaded = Arc::new(AtomicBool::new(false));
+            let mut prepared = ahead.take();
             if sound
                 && !item.speech.is_empty()
                 && self.active()
                 && let Some(voice) = speech_settings(item.block, prefs)
+                && (!voice.online || fish_available)
             {
+                online = voice.online;
                 let (tx, rx) = mpsc::channel();
                 if self
                     .speech
@@ -311,6 +330,14 @@ impl Session {
                         text: item.speech.clone(),
                         prefs: voice,
                         completion: Some(tx),
+                        routine: if online && item.block != Block::Agenda {
+                            Some(crate::fish::RoutineAudio {
+                                downloaded: downloaded.clone(),
+                                prepared: prepared.take(),
+                            })
+                        } else {
+                            None
+                        },
                     })
                     .is_ok()
                 {
@@ -331,18 +358,54 @@ impl Session {
             loop {
                 if let Some(rx) = &done {
                     match rx.try_recv() {
-                        Ok(Ok(())) => done = None,
+                        Ok(Ok(())) => {
+                            if online {
+                                consecutive_failures = 0;
+                            }
+                            done = None;
+                        }
                         Err(TryRecvError::Empty) => {}
                         Ok(Err(e)) => {
-                            hub.state.lock().unwrap().view.note =
-                                format!("Áudio interrompido. {e}");
-                            sound = false;
+                            if online {
+                                consecutive_failures += 1;
+                                fish_available =
+                                    consecutive_failures < 2 && crate::fish::transient(&e);
+                            } else {
+                                sound = false;
+                            }
+                            let note = if sound && fish_available {
+                                format!("{} sem áudio. {e}", item.block.title())
+                            } else {
+                                e.to_string()
+                            };
+                            hub.state.lock().unwrap().view.note = note;
                             done = None;
                         }
                         Err(TryRecvError::Disconnected) => return false,
                     }
                 }
                 let action = wait();
+                // Only after the current synthesis succeeded, while sound drains.
+                // Don't request calendar text, anything beyond the next card, or
+                // any audio in preview. Stop/repeat drop pending work.
+                if action.is_none()
+                    && sound
+                    && fish_available
+                    && ahead.is_none()
+                    && downloaded.load(SeqCst)
+                    && self.active()
+                    && self.signals.voice.load(SeqCst) == ticket
+                {
+                    for (i, group_data) in results.try_iter() {
+                        if cards[i].is_none() {
+                            cards[i] = Some(group_data);
+                        }
+                    }
+                    if let Some(text) = upcoming(&cards, group, slide) {
+                        downloaded.store(false, SeqCst);
+                        ahead = prepare(text).ok();
+                    }
+                }
                 if action.is_some() && done.is_some() {
                     let _ = self.signals.voice.compare_exchange(
                         ticket,
@@ -353,7 +416,10 @@ impl Session {
                 }
                 match action {
                     Some(Action::Stop) => return false,
-                    Some(Action::Repeat) => continue 'steps,
+                    Some(Action::Repeat) => {
+                        ahead = None;
+                        continue 'steps;
+                    }
                     Some(Action::Next) => break,
                     None if done.is_none() && shown.elapsed().as_millis() >= duration => break,
                     _ => {}
@@ -361,7 +427,7 @@ impl Session {
             }
             index += 1;
             slide += 1;
-            if slide == batch.len() {
+            if slide == group_size {
                 group += 1;
                 slide = 0;
             }
@@ -370,6 +436,14 @@ impl Session {
     }
 }
 
+fn upcoming(cards: &[Option<Vec<Item>>], group: usize, slide: usize) -> Option<&str> {
+    let current = cards.get(group)?.as_ref()?;
+    let next = current
+        .get(slide + 1)
+        .or_else(|| cards.get(group + 1)?.as_ref()?.first())?;
+    (next.block != crate::routines::Block::Agenda && !next.speech.is_empty() && !next.failed)
+        .then_some(&next.speech)
+}
 fn speech_settings(block: crate::routines::Block, prefs: &Settings) -> Option<Settings> {
     let mut voice = prefs.clone();
     if block == crate::routines::Block::Agenda {
@@ -399,6 +473,99 @@ mod tests {
             jobs,
         )
     }
+
+    #[test]
+    fn one_timeout_does_not_silence_the_next_card() {
+        let (e, jobs) = rig();
+        let r = Routine {
+            steps: vec![Block::Greeting, Block::Clock],
+            ..Default::default()
+        };
+        let prefs = Settings {
+            online: true,
+            ..Default::default()
+        };
+        e.run_routine(&r, &prefs, false).unwrap();
+        let first = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        first
+            .completion
+            .as_ref()
+            .unwrap()
+            .send(Err(crate::fish::Problem::Timeout.into()))
+            .unwrap();
+        until(|| !e.presentation().note.is_empty());
+        e.control_routine(Action::Next);
+        let second = jobs
+            .recv_timeout(Duration::from_secs(1))
+            .expect("clock should be narrated");
+        assert!(second.prefs.online);
+        assert_ne!(second.text, first.text);
+        e.stop();
+    }
+
+    #[test]
+    fn lookahead_only_uses_the_immediate_public_card() {
+        let r = Routine::default();
+        let card = |b| Item::local(b, &r, Clock::now());
+        let mut groups = vec![Some(vec![card(Block::Greeting)]), None];
+        assert!(upcoming(&groups, 0, 0).is_none());
+        groups[1] = Some(vec![card(Block::Agenda)]);
+        assert!(upcoming(&groups, 0, 0).is_none());
+        groups[1] = Some(vec![card(Block::Clock)]);
+        assert_eq!(
+            upcoming(&groups, 0, 0).unwrap(),
+            groups[1].as_ref().unwrap()[0].speech
+        );
+        assert!(upcoming(&groups, 1, 0).is_none());
+        groups[0] = Some(vec![card(Block::News), card(Block::News)]);
+        groups[0].as_mut().unwrap()[1].speech = "Segunda notícia".into();
+        assert_eq!(upcoming(&groups, 0, 0), Some("Segunda notícia"));
+    }
+    #[test]
+    fn prepare_once_while_current_card_is_playing_and_promote_it_on_next() {
+        use crate::fish::{Packet, spawn_stream};
+        let (e, jobs) = rig();
+        let (tx, warm) = mpsc::channel();
+        let r = Routine {
+            steps: vec![Block::Greeting, Block::Clock],
+            ..Default::default()
+        };
+        e.session()
+            .launch(
+                r,
+                Settings {
+                    online: true,
+                    ..Default::default()
+                },
+                false,
+                move |text| {
+                    tx.send(text.to_owned()).unwrap();
+                    spawn_stream(None, |_| Ok(Box::new(std::io::Cursor::new(vec![0, 64]))))
+                },
+            )
+            .unwrap();
+        let first = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(warm.try_recv().is_err());
+        first
+            .routine
+            .as_ref()
+            .unwrap()
+            .downloaded
+            .store(true, SeqCst);
+        let planned = warm.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(e.presentation().index, 0);
+        e.control_routine(Action::Next);
+        let mut second = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(planned, second.text);
+        let ready = second.routine.take().unwrap().prepared.unwrap();
+        assert!(
+            matches!(ready.packets.recv_timeout(Duration::from_secs(1)),Ok(Packet::Pcm(data)) if data==vec![0.5])
+        );
+        e.control_routine(Action::Stop);
+        until(|| !e.presenting());
+        assert!(warm.try_recv().is_err());
+    }
+
     fn until(f: impl Fn() -> bool) {
         let start = Instant::now();
         while !f() {
@@ -475,7 +642,7 @@ mod tests {
             .completion
             .as_ref()
             .unwrap()
-            .send(Err("Teste".into()))
+            .send(Err(anyhow::anyhow!("Teste")))
             .unwrap();
         until(|| e.presentation().note.contains("Teste"));
         e.control_routine(Action::Next);

@@ -66,7 +66,11 @@ Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia
 
 ![Prévia silenciosa com o cartão de clima e o resumo da sequência](docs/resumo.png)
 
-**Pular**, **Repetir** e **Encerrar** controlam a apresentação. Com a escuta local ativa, também é possível dizer “Pular”, “Repetir” ou “Encerrar resumo”. “Parar” continua reservado ao microfone do Skydive. Depois da apresentação, clique em qualquer item exibido no resumo para rever os detalhes sem repetir o áudio. Se faltar uma consulta, o respectivo cartão indica o problema e a rotina segue. Se a voz falhar, o resumo continua em silêncio.
+**Pular**, **Repetir** e **Encerrar** controlam a apresentação. Com a escuta local ativa, também é possível dizer “Pular”, “Repetir” ou “Encerrar resumo”. “Parar” continua reservado ao microfone do Skydive. Depois da apresentação, clique em qualquer item exibido no resumo para rever os detalhes sem repetir o áudio. Se faltar uma consulta, o respectivo cartão indica o problema e a rotina segue. Se um cartão falhar por um erro temporário da Fish Audio, o Jarvis tenta narrar o seguinte. Duas falhas consecutivas ou uma recusa de acesso suspendem a voz online pelo restante dessa rotina. Os cartões continuam disponíveis. A voz local da agenda segue a sua configuração.
+
+Para reduzir as pausas, o Jarvis pode preparar o áudio do próximo cartão assim que recebe o áudio completo do atual. Há uma única síntese de cada vez. Se você pular ou interromper a rotina, o serviço pode já ter recebido esse próximo trecho.
+
+O Sky Jarvis pode reutilizar áudios completos de cartões da rotina por até 20 minutos, somente na memória desta sessão. O limite é de 24 áudios ou 12 MiB. A reutilização exige o mesmo texto, a mesma chave e o mesmo ID de voz. A agenda, as mensagens do WhatsApp e as respostas do Skydive ficam fora desse cache. A agenda também fica fora da preparação antecipada.
 
 **Agendar rotina** vem desligado. Ao ativar, selecione os dias de segunda a domingo e o horário local no formato de 24 horas. Mantenha o computador ligado e o painel aberto. A escuta pode ficar pausada. O agendamento não acorda o computador, não recupera horários perdidos e não interrompe outra rotina, treino, teste ou leitura em andamento. O aplicativo registra a data e o minuto de cada disparo para evitar repetição ao reiniciar.
 
@@ -218,11 +222,13 @@ A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exe
 
 ### Se a Fish Audio demorar ou falhar
 
-O cartão **Voz** e o rodapé mostram o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O tempo de espera por dados é de 6 segundos na primeira tentativa e de 18 segundos na segunda. O serviço pode contabilizar cada requisição.
+Para a síntese, o Sky Jarvis usa [S3 Pro Free](https://docs.fish.audio/developer-guide/models-pricing/models/s3-pro). O tempo até o primeiro áudio pode variar. Se o painel indicar **403** com `tts:write`, habilite a [permissão de síntese](https://docs.fish.audio/cli/tts) na chave da equipe certa. Se tiver criado outra chave, salve-a em **Voz**. Um erro de tempo esgotado indica que o áudio não chegou dentro do prazo.
+
+O cartão **Voz** e o rodapé mostram o tempo de espera, a segunda tentativa e o início da reprodução. Se ocorrer uma falha temporária antes de chegar a primeira amostra de áudio, o aplicativo tenta mais uma vez com a mesma voz. O limite de espera por leitura de rede é de 7 segundos na primeira tentativa e de 9 segundos na segunda. A conexão e a reprodução levam tempo adicional. O serviço pode contabilizar cada requisição.
 
 Se a transmissão cair depois de começar, o Sky Jarvis evita repetir a frase automaticamente. Uma recusa por chave, saldo ou limite de requisições também interrompe as tentativas automáticas. Confira o aviso no rodapé.
 
-Após uma falha online, o último trecho fica em memória por até 90 segundos, até a próxima leitura ou até você pausar a escuta. Você pode escolher uma das ações no rodapé.
+Após uma falha na leitura online de uma resposta do Skydive, o último trecho fica em memória por até 90 segundos, até a próxima leitura ou até você pausar a escuta. Você pode escolher uma das ações no rodapé.
 
 - **Tentar novamente** envia o trecho inteiro de novo à Fish Audio.
 - **Ler no Windows** usa a voz local apenas nesse trecho e mantém sua preferência para a próxima resposta.

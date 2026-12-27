@@ -73,7 +73,7 @@ impl Engine {
     pub fn dialog_key(&self, key: u64) {
         self.signals.dialog.store(key, SeqCst);
     }
-    pub fn announce(&self, text: String, prefs: &Settings) -> Receiver<Result<(), String>> {
+    pub fn announce(&self, text: String, prefs: &Settings) -> Receiver<Result<()>> {
         let (tx, rx) = mpsc::channel();
         let mut voice = prefs.clone();
         voice.online = prefs.whatsapp.online && prefs.online;
@@ -84,6 +84,7 @@ impl Engine {
             text,
             prefs: voice,
             completion: Some(tx),
+            routine: None,
         });
         rx
     }

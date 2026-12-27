@@ -1,6 +1,6 @@
 [package]
 name = "sky-jarvis"
-version = "0.6.0"
+version = "0.6.1"
 default-run = "sky-jarvis"
 edition = "2024"
 license = "MIT"

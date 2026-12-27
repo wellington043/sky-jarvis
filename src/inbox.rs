@@ -21,7 +21,7 @@ pub struct Panel {
     pending: VecDeque<(Instant, Notice)>,
     key: u64,
     armed: Instant,
-    audio: Option<Receiver<Result<(), String>>>,
+    audio: Option<Receiver<anyhow::Result<()>>>,
     outcome: Option<Receiver<Result<&'static str, String>>>,
     audio_failed: bool,
     last: String,
