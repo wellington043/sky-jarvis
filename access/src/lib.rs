@@ -1,5 +1,7 @@
 //! Narrow, per-session Skydive controls. The UI always owns the connection.
+mod reply;
 mod session;
+pub use reply::Reply;
 mod skydive;
 use anyhow::{Context, Result, bail, ensure};
 pub use session::serve;
@@ -44,6 +46,9 @@ enum Response {
     MuteFailed,
     Failed,
     Opened,
+    Occupied,
+    Submitted,
+    Uncertain,
 }
 impl Response {
     fn from_byte(id: u8) -> Result<Self> {
@@ -64,6 +69,9 @@ impl Response {
             MuteFailed,
             Failed,
             Opened,
+            Occupied,
+            Submitted,
+            Uncertain,
         ]
         .into_iter()
         .find(|r| *r as u8 == id)
@@ -95,6 +103,9 @@ impl Response {
             Unavailable => bail!(
                 "O auxiliar não encontrou os controles. Abra a entrada do Skydive e verifique novamente."
             ),
+            Occupied => bail!("Já há texto no Skydive. O campo foi preservado."),
+            Submitted => "Pedido encaminhado ao Skydive. Entrega ainda não confirmada.",
+            Uncertain => "Envio incerto. Confira o Skydive e o WhatsApp antes de repetir.",
             Failed => bail!("O Skydive não respondeu. Confira se a janela ainda está aberta."),
         })
     }

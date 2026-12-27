@@ -29,6 +29,7 @@ pub enum FollowUp {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub whatsapp: crate::messages::Options,
     pub device: String,
     pub volume: u16,
     pub rate: f64,
@@ -50,6 +51,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            whatsapp: Default::default(),
             device: String::new(),
             volume: 85,
             rate: 1.,

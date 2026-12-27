@@ -1,5 +1,6 @@
 //! Audio and automation run away from the UI. A generation invalidates in-flight work.
 mod routine;
+mod whatsapp;
 use crate::{
     audio::{self, Signature},
     commands::{Command, classify, clean},
@@ -30,6 +31,8 @@ pub enum Mode {
     Train,
 }
 pub enum Event {
+    Notices(crate::messages::windows_feed::Batch),
+    Dictation(u64, Instant, String),
     Reading(reader::State),
     Voice(speech::Stage),
     Access(skydive::Access),
@@ -49,6 +52,7 @@ pub enum Event {
 }
 #[derive(Default)]
 struct Signals {
+    dialog: AtomicU64,
     hub: routine::Hub,
     generation: AtomicU64,
     voice: AtomicU64,
@@ -505,6 +509,7 @@ impl Engine {
         self.session().act(Command::Mute, FollowUp::Always, 15);
     }
     pub fn stop(&self) {
+        self.dialog_key(0);
         self.signals.hub.testing.store(false, SeqCst);
         self.signals.generation.fetch_add(1, SeqCst);
         self.signals.turn.lock().unwrap().take();
@@ -555,6 +560,16 @@ pub fn detect(text: &str, clip: &[f32], prefs: &Settings, training: &Training) -
     (cmd, false)
 }
 
+// A spoken prompt can contain the literal confirmation phrase. Discard its
+// frames before segmentation, then start a clean clip after the speaker tail.
+fn guard_frames(key: u64, audible: bool, now: Instant, echo_until: &mut Instant) -> bool {
+    if audible {
+        let tail = if key == 0 { 1050 } else { 360 };
+        *echo_until = now + Duration::from_millis(tail);
+    }
+    key != 0 && now < *echo_until
+}
+
 fn listen(
     s: &Session,
     mode: Mode,
@@ -579,6 +594,9 @@ fn listen(
     let _stream = audio::open(&prefs.device, tx)
         .context("Não consegui abrir o microfone. Confira as permissões do Windows.")?;
     s.send(Event::Ready);
+    if mode == Mode::Live {
+        s.monitor(&prefs);
+    }
     if prefs.read && mode == Mode::Live {
         let worker = s.clone();
         let config = prefs.clone();
@@ -607,6 +625,7 @@ fn listen(
     } else {
         audio::Segmenter::commands(prefs.sensitivity)
     };
+    let mut dialog_key = 0;
     let begin = Instant::now();
     let mut echo_until = begin;
     let mut last_frame = begin;
@@ -628,8 +647,18 @@ fn listen(
         last_frame = Instant::now();
         let level = audio::rms(&frame);
         s.signals.level.store(level.to_bits(), SeqCst);
-        if s.signals.audible.load(SeqCst) {
-            echo_until = Instant::now() + Duration::from_millis(1050);
+        let key = s.signals.dialog.load(SeqCst);
+        if guard_frames(
+            key,
+            s.signals.audible.load(SeqCst),
+            last_frame,
+            &mut echo_until,
+        ) {
+            speech_frames = 0;
+            // Force a fresh detector after playback, even for a repeated prompt.
+            dialog_key = 0;
+            detector = audio::Segmenter::commands(prefs.sensitivity);
+            continue;
         }
         if mode == Mode::Live && Instant::now() >= echo_until && level >= prefs.sensitivity {
             speech_frames += 1;
@@ -639,6 +668,14 @@ fn listen(
             }
         } else {
             speech_frames = 0;
+        }
+        if mode == Mode::Live && key != dialog_key {
+            dialog_key = key;
+            detector = if key != 0 {
+                audio::Segmenter::dictation(prefs.sensitivity)
+            } else {
+                audio::Segmenter::commands(prefs.sensitivity)
+            };
         }
         let Some(clip) = detector.push(&frame) else {
             continue;
@@ -657,6 +694,23 @@ fn listen(
             );
             s.send(Event::Sample(sig, text));
             break;
+        }
+        if mode == Mode::Live {
+            if key != s.signals.dialog.load(SeqCst) {
+                continue;
+            }
+            if key != 0 {
+                let first =
+                    start - Duration::from_secs_f64(clip.len() as f64 / f64::from(audio::RATE));
+                if first >= echo_until {
+                    if classify(&text, &prefs.wake) == Command::Mute {
+                        s.act(Command::Mute, prefs.follow_up, prefs.idle_seconds);
+                    } else {
+                        s.send(Event::Dictation(key, first, text));
+                    }
+                }
+                continue;
+            }
         }
         // Exact presentation controls must work while the voice is playing.
         if mode == Mode::Live
@@ -696,6 +750,28 @@ fn listen(
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn discard_spoken_prompt_before_collecting_the_reply() {
+        let end = Instant::now();
+        let mut guard = end;
+        assert!(guard_frames(7, true, end, &mut guard));
+        assert!(guard_frames(
+            7,
+            false,
+            end + Duration::from_millis(340),
+            &mut guard
+        ));
+        assert!(!guard_frames(
+            7,
+            false,
+            end + Duration::from_millis(500),
+            &mut guard
+        ));
+        // Outside a dialogue, allow stop and routine controls during playback.
+        assert!(!guard_frames(0, true, end, &mut guard));
+        assert_eq!(guard, end + Duration::from_millis(1050));
+    }
     #[test]
     fn only_reader_jobs_extend_the_current_skydive_turn() {
         let (tx, _) = mpsc::channel();

@@ -88,6 +88,7 @@ pub struct Segmenter {
     voiced: usize,
     quiet: usize,
     pause_frames: usize,
+    limit: usize,
     skipping: bool,
 }
 impl Segmenter {
@@ -100,6 +101,7 @@ impl Segmenter {
             quiet: 0,
             skipping: false,
             pause_frames: 12,
+            limit: 5,
         }
     }
     // A short pause between the name and the question belongs to one command.
@@ -110,6 +112,13 @@ impl Segmenter {
             ..Self::new(threshold)
         }
     }
+    pub fn dictation(threshold: f32) -> Self {
+        Self {
+            limit: 15,
+            pause_frames: 32,
+            ..Self::new(threshold)
+        }
+    }
     pub fn push(&mut self, frame: &[f32]) -> Option<Vec<f32>> {
         let loud = rms(frame) >= self.threshold;
         if self.skipping {
@@ -117,6 +126,7 @@ impl Segmenter {
             if self.quiet >= 12 {
                 *self = Self {
                     pause_frames: self.pause_frames,
+                    limit: self.limit,
                     ..Self::new(self.threshold)
                 };
             }
@@ -138,7 +148,7 @@ impl Segmenter {
         } else {
             self.quiet += 1;
         }
-        if self.clip.len() > RATE as usize * 5 {
+        if self.clip.len() > RATE as usize * self.limit {
             self.clip.clear();
             self.skipping = true;
         } else if self.quiet >= self.pause_frames {
@@ -215,4 +225,24 @@ pub fn similar(a: &Signature, examples: &[Signature]) -> bool {
         .take(2)
         .count()
         == 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictation_accepts_longer_phrases_and_discards_overflow() {
+        fn phrase(segmenter: &mut Segmenter, frames: usize) -> bool {
+            for _ in 0..frames {
+                assert!(segmenter.push(&[0.15; FRAME]).is_none());
+            }
+            (0..36).any(|_| segmenter.push(&[0.; FRAME]).is_some())
+        }
+        let mut dialog = Segmenter::dictation(0.025);
+        assert!(!phrase(&mut Segmenter::commands(0.025), 210));
+        assert!(phrase(&mut dialog, 210));
+        assert!(!phrase(&mut dialog, 530));
+        assert!(phrase(&mut dialog, 210));
+    }
 }

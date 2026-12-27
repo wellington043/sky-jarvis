@@ -1,5 +1,4 @@
-//! One local connection per consent dialog. No commands, paths, text or audio from
-//! the caller are interpreted by the elevated process, only two fixed action codes.
+//! Per-session microphone controls and a bounded, typed WhatsApp reply.
 use crate::{Action, Handle, Response, integrity, skydive};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -86,8 +85,8 @@ impl Channel {
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
-                64,
-                64,
+                2048,
+                2048,
                 0,
                 None,
             );
@@ -158,6 +157,14 @@ impl Channel {
         self.pipe.read_exact(&mut result).context(LOST)?;
         Response::from_byte(result[0])
     }
+    pub fn reply(&mut self, reply: &crate::Reply, active: impl Fn() -> bool) -> Result<Response> {
+        unsafe {
+            let _ = AllowSetForegroundWindow(self.helper);
+        }
+        ensure!(active(), "Confirmação vencida.");
+        self.pipe.write_all(&reply.encode()).context(LOST)?;
+        self.receive(active)
+    }
     pub fn send(&mut self, action: Action, active: impl Fn() -> bool) -> Result<Response> {
         if action == Action::Wake {
             unsafe {
@@ -207,6 +214,13 @@ pub fn serve() -> Result<()> {
         let mut request = [0];
         if pipe.read_exact(&mut request).is_err() {
             return Ok(());
+        }
+        if request[0] == crate::reply::OP {
+            let item = crate::Reply::read(&mut pipe)?;
+            let response =
+                crate::reply::handoff(&item, || pending(&pipe).is_ok()).unwrap_or(Response::Failed);
+            pipe.write_all(&[response as u8])?;
+            continue;
         }
         let action = decode(request[0])?;
         // The elevated process is never allowed to launch an application.

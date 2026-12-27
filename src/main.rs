@@ -3,6 +3,7 @@ mod calendar_form;
 mod consultas;
 mod fish_form;
 mod glass;
+mod inbox;
 mod paint;
 mod permission;
 mod rotinas;

@@ -11,7 +11,7 @@ $env:PATH = "$PWD\target\release;$env:PATH"
 cargo test --workspace --release --locked
 ```
 
-Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza onze frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
+Os testes automatizados usam dados sintéticos. Para conferir também a integração com o Parakeet e uma voz local em português, execute os exemplos abaixo. O primeiro instala ou verifica o modelo no diretório selecionado. O segundo sintetiza quinze frases em memória e valida o resultado sem tocar som, acessar o microfone ou acionar o Skydive.
 
 ```powershell
 cargo run --release --locked --example prepare
@@ -38,6 +38,9 @@ cargo test --bin sky-jarvis --release --locked consultas::tests::button_flow -- 
 | `src/main.rs`, `src/ui.rs`, `src/paint.rs` | Janela, telas e elementos gráficos |
 | `src/glass.rs`, `src/sky.rs` | Superfícies de vidro, cenário procedural e esfera de voz |
 | `src/engine.rs` | Sessões de treino, teste e escuta, filas e cancelamento |
+| `src/messages.rs`, `src/messages/windows_feed.rs` | Estados da conversa, identificação das fontes e leitura de novas notificações |
+| `src/inbox.rs`, `src/engine/whatsapp.rs` | Interface, simulação, reconhecimento e despacho após confirmação |
+| `access/src/reply.rs` | Formato da resposta e verificação do campo do Skydive |
 | `src/audio.rs`, `src/model.rs` | Captura, segmentação, treino acústico, verificação SHA-256 e inferência |
 | `src/consultas.rs`, `src/queries.rs` | Painel, classificação de frases, clima e cotações |
 | `src/turn.rs` | Inatividade e conclusão estimada da resposta |
@@ -53,11 +56,11 @@ cargo test --bin sky-jarvis --release --locked consultas::tests::button_flow -- 
 | `src/rotinas.rs`, `orb/src/badge.rs` | Editor, apresentação no painel e cartões transparentes do Orb |
 | `src/settings.rs` | Preferências e perfil de voz locais |
 
-Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`. Para abrir Rotinas, use `--routines`. Use `--calendar` para entrar nas configurações de agenda. O parâmetro `--routine-preview` abre a prévia local silenciosa da primeira rotina.
+Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Use `--whatsapp` para abrir as opções de mensagens. Para abrir Consultas, use `--queries`. Para abrir Rotinas, use `--routines`. Use `--calendar` para entrar nas configurações de agenda. O parâmetro `--routine-preview` abre a prévia local silenciosa da primeira rotina.
 
 ## Capturas da interface
 
-Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 5 correspondem às páginas na ordem do menu. Rotinas está no índice 4. Defina `SKY_JARVIS_PREVIEW=1` para capturar os cartões de exemplo. Acrescente `SKY_JARVIS_AGENDA_DEMO=1` para mostrar a primeira reunião. Use `SKY_JARVIS_CALENDAR=1` sem a prévia para a tela de conexão. O modo de captura desabilita o agendador e o Orb flutuante.
+Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 6 correspondem às páginas na ordem do menu. WhatsApp fica no índice 5. Use `SKY_JARVIS_MESSAGE=1` para capturar a resposta fictícia. Rotinas está no índice 4. Defina `SKY_JARVIS_PREVIEW=1` para capturar os cartões de exemplo. Acrescente `SKY_JARVIS_AGENDA_DEMO=1` para mostrar a primeira reunião. Use `SKY_JARVIS_CALENDAR=1` sem a prévia para a tela de conexão. O modo de captura desabilita o agendador e o Orb flutuante.
 
 ```powershell
 $env:SKY_JARVIS_PAGE = "0"
@@ -66,6 +69,16 @@ cargo run --release --locked --features screenshot
 ```
 
 Com o recurso `screenshot`, defina `SKY_JARVIS_SIZE` como `small` ou `large` para conferir os tamanhos 960 × 680 e 1440 × 960. O tamanho inicial é 1120 × 744. Se o Skydive exigir autorização, defina `SKY_JARVIS_DIALOG=1` para incluir o aviso explicativo na captura. Essa opção não solicita elevação. Remova essas variáveis ao terminar e use dados sintéticos para demonstrar o progresso do treino.
+
+## Verificar notificações
+
+Use **Simular mensagem** com a escuta pausada e dados fictícios. Confira as opções de correção e cancelamento e o encerramento da simulação. O botão **Simular** não deve sair do processo. Para validar o acesso do Windows sem examinar textos, execute o teste abaixo. Ele registra apenas os identificadores e horários em memória para formar a linha de base.
+
+```powershell
+cargo test --lib --release --locked messages::windows_feed::tests::live_baseline -- --ignored
+```
+
+Não automatize envios reais nos testes. Mantenha a confirmação vinculada à mesma notificação e ao mesmo ditado. Verifique que comandos antigos, falhas de narração e confirmações expiradas não autorizam o envio por voz. Nunca inclua conversas reais nas capturas.
 
 ## Verificar rotinas
 

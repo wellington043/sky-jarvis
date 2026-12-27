@@ -145,13 +145,13 @@ pub fn listening(pid: u32) -> Result<bool> {
 }
 
 #[derive(Default)]
-struct Controls {
-    editors: Vec<IUIAutomationElement>,
-    reveal: Option<IUIAutomationElement>,
-    start: Option<IUIAutomationElement>,
-    mute: Option<IUIAutomationElement>,
+pub(super) struct Controls {
+    pub(super) editors: Vec<IUIAutomationElement>,
+    pub(super) reveal: Option<IUIAutomationElement>,
+    pub(super) start: Option<IUIAutomationElement>,
+    pub(super) mute: Option<IUIAutomationElement>,
 }
-fn controls(uia: &IUIAutomation, hwnd: HWND, pid: u32) -> Result<Controls> {
+pub(super) fn controls(uia: &IUIAutomation, hwnd: HWND, pid: u32) -> Result<Controls> {
     let mut c = Controls::default();
     unsafe {
         let root = uia.ElementFromHandle(hwnd)?;
@@ -204,7 +204,7 @@ fn controls(uia: &IUIAutomation, hwnd: HWND, pid: u32) -> Result<Controls> {
     }
     Ok(c)
 }
-fn invoke(elem: &IUIAutomationElement) -> Result<()> {
+pub(super) fn invoke(elem: &IUIAutomationElement) -> Result<()> {
     unsafe {
         elem.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?
             .Invoke()?;

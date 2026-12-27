@@ -126,6 +126,7 @@ pub fn line(ui: &Ui, x: f32, y: f32, w: f32) {
 
 #[derive(Copy, Clone)]
 pub enum Icon {
+    Chat,
     List,
     Plus,
     Up,
@@ -172,6 +173,23 @@ pub fn icon(p: &Painter, c: Pos2, which: Icon, size: f32, col: Color32) {
         ));
     };
     match which {
+        Icon::Chat => {
+            path(&[
+                (6., 4.),
+                (18., 4.),
+                (21., 7.),
+                (21., 15.),
+                (18., 18.),
+                (11., 18.),
+                (5., 21.),
+                (5., 17.),
+                (3., 15.),
+                (3., 7.),
+                (6., 4.),
+            ]);
+            seg(7., 9., 17., 9.);
+            seg(7., 13., 14., 13.);
+        }
         Icon::List => {
             for y in [6., 12., 18.] {
                 p.circle_filled(point(4., y), 1.4 * k, col);
@@ -490,8 +508,15 @@ pub fn tabs(ui: &mut Ui, id: &str, rect: Rect, items: &[(&str, Icon)], selected:
         } else {
             MUTED
         };
-        let galley = p.layout_no_wrap(label.to_string(), strong(if lit { 15.5 } else { 15. }), col);
-        if id == "nav" && rect.width() < 624. {
+        let size = if id == "nav" && rect.width() < 600. {
+            14.
+        } else if lit {
+            15.5
+        } else {
+            15.
+        };
+        let galley = p.layout_no_wrap(label.to_string(), strong(size), col);
+        if id == "nav" && rect.width() < 765. {
             p.galley(bounds.center() - galley.size() * 0.5, galley, col);
             continue;
         }

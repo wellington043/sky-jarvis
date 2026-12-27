@@ -129,6 +129,10 @@ impl Session {
     }
     fn begin_routine(&self, r: Routine, prefs: Settings, preview: bool) -> Result<()> {
         r.validate(&prefs.wake)?;
+        ensure!(
+            self.signals.dialog.load(SeqCst) == 0,
+            "Finalize a resposta de WhatsApp antes da rotina."
+        );
         let hub = &self.signals.hub;
         ensure!(
             self.active() && !hub.testing.load(SeqCst),

@@ -118,9 +118,9 @@ impl Permission {
             ui.set_width(460.);
             ui.spacing_mut().item_spacing=vec2(10.,14.);
             ui.label(RichText::new("Permitir o controle do Skydive?").font(strong(23.)).color(INK));
-            ui.label("O Skydive tem permissões mais altas. O Windows precisa da sua confirmação para focar a entrada e controlar o microfone.");
+            ui.label("O Skydive está como administrador. O auxiliar pode focar a entrada, controlar o microfone e encaminhar respostas de WhatsApp que você confirmar.");
             ui.label(RichText::new("sky-jarvis-access.exe").font(strong(16.)).color(ACCENT));
-            ui.label("Só o auxiliar recebe a permissão. Ele verifica os controles sem ligar o microfone. O acesso termina ao fechar o painel ou clicar em Encerrar acesso.");
+            ui.label("A verificação não liga o microfone nem envia mensagens. O acesso termina ao fechar o painel ou clicar em Encerrar acesso.");
             ui.label(RichText::new("Você pode treinar e testar sua voz sem autorizar o acesso.").size(14.).color(MUTED));
             ui.add_space(3.);
             let (row,_)=ui.allocate_exact_size(vec2(460.,48.),Sense::hover());

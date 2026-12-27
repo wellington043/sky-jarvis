@@ -14,6 +14,44 @@ Você pode consultar **Voz** e **Ajustes** enquanto a escuta está ativa. Para e
 
 A interface usa uma implementação própria em Rust e egui inspirada nos [componentes do Liquid Glass UI](https://liquidglass.onemorethink.dev/docs). O cenário é gerado localmente. O efeito de vidro usa a textura desse cenário, sem capturar o desktop.
 
+## WhatsApp e respostas por voz
+
+Na aba **WhatsApp**, marque **Ler notificações do WhatsApp**, escolha as origens e clique em **Iniciar escuta**. Se aparecer **Permitir notificações**, autorize a leitura do Windows. Para usar o Skydive como administrador, veja também [Permissão para controlar o Skydive](#permissão-para-controlar-o-skydive).
+
+![Controles de leitura de notificações e exemplo de resposta por voz](docs/whatsapp.png)
+
+O monitor acompanha **novas** notificações do Windows. É preciso ativar as prévias com nome e mensagem. Não há busca de histórico ou de conversas no WhatsApp.
+
+| Origem | Quando funciona |
+| --- | --- |
+| WhatsApp Desktop | O aplicativo da Microsoft Store entrega uma notificação identificada. |
+| WhatsApp Beta | O pacote Beta entrega uma notificação identificada. |
+| WhatsApp Web | Chrome ou Edge envia ao Windows uma notificação com a origem exata `web.whatsapp.com` no campo de atribuição. Se o navegador ocultar essa origem, o aviso é ignorado. |
+
+Com **Perguntar antes de ler**, o Jarvis anuncia o nome e aguarda **“ler”** ou **“ignorar”**. Desmarque a opção para ouvir o texto diretamente. O horário silencioso e o microfone ativo do Skydive suspendem novos avisos. O painel filtra notificações repetidas com nome e texto iguais por 90 segundos.
+
+1. Após a leitura, diga **“Responda dizendo que não vou poder ir hoje”**. Também é possível dizer **“responder”** e ditar a frase em seguida.
+2. Aguarde o Jarvis repetir o destinatário, a origem e a frase. Se precisar, diga **“corrigir”**, **“repetir”** ou **“cancelar”**.
+3. Diga **“confirmar envio”** em uma fala separada ou clique em **Confirmar envio**. A confirmação por voz vale por 25 segundos após a narração. Um “sim” pode iniciar a leitura ou o ditado, mas nunca autoriza o envio.
+
+![Simulação do pedido de confirmação com dados fictícios](docs/resposta.png)
+
+**Simular mensagem** usa uma conversa fictícia, sem narração, acesso ao WhatsApp ou envio. Com a escuta pausada, use os botões. Com a escuta ativa, também é possível testar as frases pelo microfone.
+
+### Quem envia a resposta
+
+O Sky Jarvis confere a notificação original e solicita ao [Skydive](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows) que envie a frase literal uma vez, na mesma versão do WhatsApp, em uma conversa individual com o nome exato. O pedido inclui o nome, a origem e a resposta. O painel não inclui o texto recebido na instrução. O Skydive pode ver a conversa ao operar o aplicativo e pedir suas próprias permissões.
+
+O nome exibido **não é um identificador único**. Use com contatos que você reconhece. O painel recusa formatos ambíguos de grupo e orienta o Skydive a parar se houver nomes repetidos, contas incertas ou novas mensagens. A automação é experimental. **Pedido encaminhado** indica que o campo do Skydive foi esvaziado após a tentativa. Confira o resultado no WhatsApp antes de repetir. O Jarvis não reenvia automaticamente.
+
+O campo precisa estar vazio e o microfone do Skydive, desligado. Se o aviso sumir, mudar ou expirar antes da confirmação, descarte o rascunho. Diga **“cancelar”** para abandonar a resposta. **“Parar”** continua silenciando o Skydive.
+
+### Privacidade das notificações
+
+Em perfis novos, o monitor e a narração online de mensagens vêm desligados. A [permissão do Windows](https://learn.microsoft.com/en-us/windows/apps/design/shell/tiles-and-notifications/notification-listener) dá acesso a notificações de vários aplicativos. O painel filtra o identificador do aplicativo antes de interpretar o conteúdo. Para navegadores autorizados, confere também a origem do site. O Jarvis não grava notificações e rascunhos em disco.
+
+Se você habilitar **Permitir leitura com a Fish Audio** e escolher essa voz na aba **Voz**, o serviço recebe o que for narrado, inclusive nomes, mensagens e respostas ditadas. A voz local do Windows é a alternativa para manter a narração no computador. Os filtros tentam bloquear senhas, códigos e avisos financeiros, mas podem errar. A confirmação por voz reconhece a frase e não autentica a identidade de quem falou. Pause a escuta em ambientes compartilhados.
+
 ## Rotinas e protocolo de bom dia
 
 Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje, o dólar, três manchetes de tecnologia e os compromissos restantes do dia. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
@@ -141,7 +179,7 @@ Se o Skydive estiver em um nível de integridade mais alto, o Windows pode imped
 3. Aguarde o resultado no rodapé. A verificação consulta os controles sem ligar o microfone nem repetir comandos anteriores. No modo compacto, o auxiliar consegue identificar o botão de expansão antes de ter acesso ao campo de texto.
 4. Quando quiser falar, inicie a escuta e diga a chamada de novo.
 
-Só o auxiliar pede elevação. Ele usa uma conexão local exclusiva com o painel e aceita apenas as ações de ativar e silenciar a voz da janela verificada do Skydive. O painel mantém as preferências, a chave da Fish Audio e o reconhecimento de voz no processo normal.
+Só o auxiliar pede elevação. Ele usa uma conexão local exclusiva com o painel e pode ativar ou silenciar a voz e encaminhar pedidos de resposta ao WhatsApp após a confirmação no painel ou por voz. Ele verifica a janela do Skydive antes de agir. O painel mantém as preferências, a chave da Fish Audio e o reconhecimento de voz no processo normal.
 
 Use **Encerrar acesso** para desconectar o auxiliar. Ele também termina quando o painel fecha. Não há serviço instalado nem autorização permanente. Se cancelar a solicitação, o treino e o teste local continuam disponíveis.
 

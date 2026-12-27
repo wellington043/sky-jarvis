@@ -9,17 +9,19 @@ use sky_jarvis::{
     settings::{Settings, Training, valid_name},
 };
 use std::time::{Duration, Instant};
-const PAGES: [(&str, Icon); 6] = [
+const PAGES: [(&str, Icon); 7] = [
     ("Visão geral", Icon::Home),
     ("Treinar voz", Icon::Mic),
     ("Voz e leitura", Icon::Sound),
     ("Consultas", Icon::Cloud),
     ("Rotinas", Icon::List),
+    ("WhatsApp", Icon::Chat),
     ("Ajustes", Icon::Sliders),
 ];
 pub struct App {
     sky: crate::sky::Sky,
     engine: Engine,
+    inbox: crate::inbox::Panel,
     routines: crate::rotinas::Editor,
     floating: Option<sky_orb::Controller>,
     reading: Reading,
@@ -54,7 +56,9 @@ impl App {
         let engine = Engine::default();
         let routines = crate::rotinas::Editor::new(&engine, &settings);
         let feed = engine.routine_feed();
-        let page = if std::env::args_os()
+        let page = if std::env::args_os().any(|arg| arg == "--whatsapp") {
+            5
+        } else if std::env::args_os()
             .any(|arg| arg == "--routines" || arg == "--routine-preview" || arg == "--calendar")
         {
             4
@@ -74,6 +78,7 @@ impl App {
         Self {
             sky: crate::sky::Sky::new(ctx),
             engine,
+            inbox: crate::inbox::Panel::new(),
             routines,
             floating: if cfg!(any(test, feature = "screenshot")) || !settings.floating_orb {
                 None
@@ -117,6 +122,11 @@ impl App {
         }
         while let Some(e) = self.engine.poll() {
             match e {
+                Event::Notices(batch) => self.inbox.receive(batch, &self.engine),
+                Event::Dictation(key, start, text) => {
+                    self.inbox
+                        .voice(key, start, text, &self.engine, &self.settings)
+                }
                 Event::Looking(q) => {
                     self.consultas.loading(Some(q));
                     self.message(format!("Consultando {}…", q.title().to_lowercase()), false);
@@ -241,6 +251,7 @@ impl App {
                     }
                 }
                 Event::Done => {
+                    self.inbox.reset(&self.engine);
                     self.consultas.loading(None);
                     self.engine.stop();
                     self.mode = None;
@@ -261,7 +272,7 @@ impl App {
             return;
         }
         if !self.installed {
-            self.page = 5;
+            self.page = 6;
             self.message("Baixe o Parakeet v3 para começar.", false);
             return;
         }
@@ -277,6 +288,7 @@ impl App {
         self.confirm = false;
         self.reading = Reading::default();
         self.consultas.loading(None);
+        self.inbox.reset(&self.engine);
         self.mode = Some(mode);
         self.ready = false;
         self.message("Preparando o Parakeet v3 e o microfone…", false);
@@ -284,6 +296,7 @@ impl App {
             .start(mode, self.settings.clone(), self.training.clone());
     }
     fn stop(&mut self) {
+        self.inbox.reset(&self.engine);
         self.consultas.loading(None);
         self.engine.stop();
         self.mode = None;
@@ -985,7 +998,7 @@ impl App {
         let x = (width - w) * 0.5;
         let nav = (w - 364.).clamp(540., 704.);
         let mut pages = PAGES;
-        if nav < 780. {
+        if nav < 900. {
             pages[0].0 = "Início";
             pages[1].0 = "Treino";
             pages[2].0 = "Voz";
@@ -1012,13 +1025,17 @@ impl App {
             self.confirm = false;
         }
         let right = r(x + w - 170., 29., 170., 40.);
-        let locked = self.page > 1 && self.page != 4 && self.mode.is_some();
-        if self.engine.presenting() && self.page != 4 {
+        let locked = self.page > 1 && !matches!(self.page, 4 | 5) && self.mode.is_some();
+        if self.inbox.visible() && self.page != 5 {
+            if button(ui, right, "Ver mensagem", Icon::Chat, ACCENT, WHITE) {
+                self.page = 5;
+            }
+        } else if self.engine.presenting() && self.page != 4 {
             if button(ui, right, "Ver rotina", Icon::List, PALE, INK) {
                 self.page = 4;
             }
         } else if self.engine.playing()
-            && self.page != 4
+            && !matches!(self.page, 4 | 5)
             && self.page != 0
             && (self.page != 2 || locked)
         {
@@ -1039,6 +1056,21 @@ impl App {
         match self.page {
             0 => self.general(ui, x, w, h - 72.),
             1 => self.train(ui, left, inner, top),
+            5 => {
+                if self.inbox.show(
+                    ui,
+                    r(left, top, inner, 610.),
+                    &mut self.settings,
+                    &self.engine,
+                    self.mode,
+                ) {
+                    if self.mode.is_none() {
+                        self.start(Mode::Live);
+                    } else {
+                        self.stop();
+                    }
+                }
+            }
             4 => self.routines.show(
                 ui,
                 r(left, top, inner, 610.),
@@ -1119,6 +1151,8 @@ impl App {
             "Pause a escuta local para editar estas configurações.".into()
         } else if self.page == 2 && self.settings.online && self.fish.dirty() && !self.error {
             "Clique em Salvar para aplicar a chave e o ID da voz.".into()
+        } else if self.page == 5 && !self.error {
+            self.inbox.hint(&self.settings)
         } else if self.page == 4 && !self.error {
             self.routines.hint(&self.settings)
         } else if !self.status.is_empty() {
@@ -1253,6 +1287,7 @@ fn choose(
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.events();
+        self.inbox.tick(&self.engine, &self.settings);
         self.permission.tick(&self.engine);
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG))

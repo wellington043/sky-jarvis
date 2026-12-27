@@ -13,3 +13,5 @@ mod turn;
 
 pub mod calendar;
 pub mod news;
+
+pub mod messages;

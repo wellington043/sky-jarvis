@@ -12,6 +12,10 @@ fn main() -> anyhow::Result<()> {
         let prefs = Settings::default();
         let mut hits = 0;
         let cases = [
+            ("Responda dizendo que não vou poder ir hoje.", None),
+            ("Confirmar envio.", None),
+            ("Corrigir.", None),
+            ("Cancelar.", None),
             ("Bom dia, Jarvis!", None),
             ("Jarvis, bom dia!", None),
             ("Ei, Jarvis!", None),
@@ -39,14 +43,20 @@ fn main() -> anyhow::Result<()> {
                 Some(Query::Rate(Currency::Bitcoin)),
             ),
         ];
-        for (phrase, query) in cases {
+        use sky_jarvis::messages::{Choice, Dialog, Notice};
+        let mut dialog = Dialog::new(Notice::demo(), true, false);
+        for (idx, (phrase, query)) in cases.into_iter().enumerate() {
             let (pcm, rate) = speech::local_pcm(phrase, &prefs)?;
             let mut samples = vec![0.; 3200];
             samples.extend(
                 (0..pcm.len() * 16000 / rate as usize).map(|i| pcm[i * rate as usize / 16000]),
             );
             samples.extend(vec![0.; 16000]);
-            let mut detector = sky_jarvis::audio::Segmenter::commands(prefs.sensitivity);
+            let mut detector = if idx < 4 {
+                sky_jarvis::audio::Segmenter::dictation(prefs.sensitivity)
+            } else {
+                sky_jarvis::audio::Segmenter::commands(prefs.sensitivity)
+            };
             let clip = samples
                 .as_chunks::<480>()
                 .0
@@ -55,6 +65,20 @@ fn main() -> anyhow::Result<()> {
                 .expect("No speech detected");
             let result = recognizer.recognize(&clip);
             println!("{phrase} -> {result}");
+            if idx < 4 {
+                let c = dialog.voice(&result);
+                if idx == 0 {
+                    assert_eq!(c, dialog.voice(phrase));
+                    assert!(dialog.transition(c));
+                } else {
+                    assert_eq!(
+                        c,
+                        [Choice::Confirm, Choice::Dictate, Choice::Cancel][idx - 1]
+                    );
+                }
+                hits += 1;
+                continue;
+            }
             let book = sky_jarvis::routines::Book::default();
             if book.find(phrase, "Jarvis").is_some() {
                 assert!(book.find(&result, "Jarvis").is_some(), "{result}");
