@@ -135,7 +135,7 @@ impl Editor {
         } else if !self.draft.speak {
             "Narração desligada. A rotina exibirá apenas os cartões.".into()
         } else if prefs.online {
-            "A narração usa a Fish Audio. A agenda segue a permissão de voz escolhida em Rotinas."
+            "Os cartões acompanham uma única narração da Fish Audio. A agenda usa sua própria permissão."
                 .into()
         } else {
             "A prévia usa exemplos. Executar consulta os dados e usa a voz selecionada.".into()
@@ -716,7 +716,11 @@ impl Editor {
             let message = ui.painter().layout(
                 note.to_owned(),
                 FontId::proportional(14.),
-                if v.note.is_empty() { MUTED } else { RED },
+                if v.note.is_empty() || v.note == Presentation::ESTIMATED {
+                    MUTED
+                } else {
+                    RED
+                },
                 width,
             );
             ui.painter()

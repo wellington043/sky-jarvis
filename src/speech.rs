@@ -97,7 +97,7 @@ fn parse_wav(wav: &[u8]) -> Result<(Vec<f32>, u32)> {
     bail!("Não há dados de áudio.")
 }
 
-type Queue = Arc<Mutex<VecDeque<f32>>>;
+pub(crate) type Queue = Arc<Mutex<VecDeque<f32>>>;
 fn output<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     cfg: &cpal::StreamConfig,
@@ -140,7 +140,7 @@ pub(crate) fn play(
     prefs: &Settings,
     cancel: &AtomicU64,
     ticket: u64,
-    mut routine: Option<crate::fish::RoutineAudio>,
+    routine: Option<crate::fish::RoutineAudio>,
     status: impl Fn(Stage),
 ) -> Result<()> {
     let current = || cancel.load(Ordering::Acquire) == ticket;
@@ -200,20 +200,18 @@ pub(crate) fn play(
         if !current() {
             return Ok(());
         }
+        if let Some(playback) = routine {
+            playback.run(text, &queue, current, healthy, &status)?;
+            if current() {
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            return Ok(());
+        }
         status(Stage::Contacting);
-        let network = match routine.as_mut().and_then(|job| job.prepared.take()) {
-            Some(prepared) => prepared,
-            None => crate::fish::stream(text, routine.is_some())?,
-        };
+        let network = crate::fish::stream(text, false)?;
         transmission = pump(&network.packets, &queue, current, healthy, &status);
         if transmission.is_err() && queue.lock().unwrap().is_empty() {
             return transmission;
-        }
-        if transmission.is_ok()
-            && current()
-            && let Some(job) = &routine
-        {
-            job.downloaded.store(true, Ordering::Release);
         }
     } else {
         status(Stage::Playing);

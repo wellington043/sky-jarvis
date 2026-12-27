@@ -17,6 +17,9 @@ pub struct Presentation {
     pub active: bool,
     pub note: String,
 }
+impl Presentation {
+    pub const ESTIMATED: &'static str = "Alguns cartões usam tempos estimados.";
+}
 #[derive(Default)]
 struct State {
     config: Option<(Book, Settings)>,
@@ -128,15 +131,6 @@ impl Session {
         true
     }
     fn begin_routine(&self, r: Routine, prefs: Settings, preview: bool) -> Result<()> {
-        self.launch(r, prefs, preview, |text| crate::fish::stream(text, true))
-    }
-    fn launch(
-        &self,
-        r: Routine,
-        prefs: Settings,
-        preview: bool,
-        prepare: impl Fn(&str) -> Result<crate::fish::Stream> + Send + 'static,
-    ) -> Result<()> {
         r.validate(&prefs.wake)?;
         ensure!(
             self.signals.dialog.load(SeqCst) == 0,
@@ -169,7 +163,7 @@ impl Session {
         let s = self.clone();
         self.send(Event::Status(format!("{} em andamento.", r.phrase)));
         thread::spawn(move || {
-            let finished = s.present(&r, &prefs, preview, rx, prepare);
+            let finished = s.present(&r, &prefs, preview, rx);
             let hub = &s.signals.hub;
             let mut state = hub.state.lock().unwrap();
             hub.feed.show(None);
@@ -198,7 +192,6 @@ impl Session {
         prefs: &Settings,
         preview: bool,
         controls: Receiver<Action>,
-        prepare: impl Fn(&str) -> Result<crate::fish::Stream>,
     ) -> bool {
         use crate::routines::Block;
         let (data, results) = mpsc::channel();
@@ -232,13 +225,51 @@ impl Session {
             }
         }
         drop(data);
+        if !preview && r.speak && prefs.online {
+            // Join the parallel data sources against one deadline. Missing
+            // sources keep their error cards but never supply text for TTS.
+            let started = Instant::now();
+            let mut skip = 0;
+            while cards.iter().any(Option::is_none) && started.elapsed() < Duration::from_secs(12) {
+                if !self.active() {
+                    return false;
+                }
+                match controls.try_recv() {
+                    Ok(Action::Stop) | Err(TryRecvError::Disconnected) => return false,
+                    Ok(Action::Next) => {
+                        skip += 1;
+                        if skip >= cards.len() {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+                match results.recv_timeout(Duration::from_millis(45)) {
+                    Ok((i, group)) => cards[i] = Some(group),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            let items = cards
+                .into_iter()
+                .enumerate()
+                .skip(skip)
+                .flat_map(|(i, group)| {
+                    group.unwrap_or_else(|| {
+                        vec![Item::remote(
+                            r.steps[i],
+                            Err(anyhow::anyhow!("Tempo de consulta esgotado.")),
+                            None,
+                        )]
+                    })
+                })
+                .collect();
+            return self.narrate_report(items, prefs, &controls);
+        }
         let mut index = 0;
         let mut group = 0;
         let mut slide = 0;
         let mut sound = r.speak && !preview;
-        let mut consecutive_failures = 0;
-        let mut fish_available = true;
-        let mut ahead = None;
         let wait = || match controls.recv_timeout(Duration::from_millis(65)) {
             Ok(a) => Some(a),
             Err(RecvTimeoutError::Disconnected) => Some(Action::Stop),
@@ -282,8 +313,7 @@ impl Session {
                 }
             }
             let batch = cards[group].as_ref().unwrap();
-            let group_size = batch.len();
-            let item = batch[slide].clone();
+            let item = &batch[slide];
             let total = {
                 let mut state = hub.state.lock().unwrap();
                 let v = &mut state.view;
@@ -311,16 +341,11 @@ impl Session {
             let shown = Instant::now();
             let ticket = self.signals.voice.load(SeqCst);
             let mut done = None;
-            let mut online = false;
-            let downloaded = Arc::new(AtomicBool::new(false));
-            let mut prepared = ahead.take();
             if sound
                 && !item.speech.is_empty()
                 && self.active()
                 && let Some(voice) = speech_settings(item.block, prefs)
-                && (!voice.online || fish_available)
             {
-                online = voice.online;
                 let (tx, rx) = mpsc::channel();
                 if self
                     .speech
@@ -330,14 +355,7 @@ impl Session {
                         text: item.speech.clone(),
                         prefs: voice,
                         completion: Some(tx),
-                        routine: if online && item.block != Block::Agenda {
-                            Some(crate::fish::RoutineAudio {
-                                downloaded: downloaded.clone(),
-                                prepared: prepared.take(),
-                            })
-                        } else {
-                            None
-                        },
+                        routine: None,
                     })
                     .is_ok()
                 {
@@ -358,54 +376,18 @@ impl Session {
             loop {
                 if let Some(rx) = &done {
                     match rx.try_recv() {
-                        Ok(Ok(())) => {
-                            if online {
-                                consecutive_failures = 0;
-                            }
-                            done = None;
-                        }
+                        Ok(Ok(())) => done = None,
                         Err(TryRecvError::Empty) => {}
                         Ok(Err(e)) => {
-                            if online {
-                                consecutive_failures += 1;
-                                fish_available =
-                                    consecutive_failures < 2 && crate::fish::transient(&e);
-                            } else {
-                                sound = false;
-                            }
-                            let note = if sound && fish_available {
-                                format!("{} sem áudio. {e}", item.block.title())
-                            } else {
-                                e.to_string()
-                            };
-                            hub.state.lock().unwrap().view.note = note;
+                            hub.state.lock().unwrap().view.note =
+                                format!("Áudio interrompido. {e}");
+                            sound = false;
                             done = None;
                         }
                         Err(TryRecvError::Disconnected) => return false,
                     }
                 }
                 let action = wait();
-                // Only after the current synthesis succeeded, while sound drains.
-                // Don't request calendar text, anything beyond the next card, or
-                // any audio in preview. Stop/repeat drop pending work.
-                if action.is_none()
-                    && sound
-                    && fish_available
-                    && ahead.is_none()
-                    && downloaded.load(SeqCst)
-                    && self.active()
-                    && self.signals.voice.load(SeqCst) == ticket
-                {
-                    for (i, group_data) in results.try_iter() {
-                        if cards[i].is_none() {
-                            cards[i] = Some(group_data);
-                        }
-                    }
-                    if let Some(text) = upcoming(&cards, group, slide) {
-                        downloaded.store(false, SeqCst);
-                        ahead = prepare(text).ok();
-                    }
-                }
                 if action.is_some() && done.is_some() {
                     let _ = self.signals.voice.compare_exchange(
                         ticket,
@@ -416,10 +398,7 @@ impl Session {
                 }
                 match action {
                     Some(Action::Stop) => return false,
-                    Some(Action::Repeat) => {
-                        ahead = None;
-                        continue 'steps;
-                    }
+                    Some(Action::Repeat) => continue 'steps,
                     Some(Action::Next) => break,
                     None if done.is_none() && shown.elapsed().as_millis() >= duration => break,
                     _ => {}
@@ -427,23 +406,157 @@ impl Session {
             }
             index += 1;
             slide += 1;
-            if slide == group_size {
+            if slide == batch.len() {
                 group += 1;
                 slide = 0;
             }
         }
         true
     }
+
+    fn show_report_card(&self, items: &[Item], index: usize) {
+        let item = &items[index];
+        let hub = &self.signals.hub;
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.view.steps[index] = Some(item.clone());
+            state.view.index = index;
+        }
+        hub.feed.show(Some(sky_orb::Card {
+            title: item.block.title().into(),
+            value: item.value.clone(),
+            detail: item.detail.clone(),
+            stamp: item.stamp.clone(),
+            step: index + 1,
+            total: items.len(),
+            preview: false,
+            failed: item.failed,
+        }));
+    }
+
+    fn narrate_report(
+        &self,
+        items: Vec<Item>,
+        prefs: &Settings,
+        controls: &Receiver<Action>,
+    ) -> bool {
+        use crate::fish::report::Report;
+        let hub = &self.signals.hub;
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.view.blocks = items.iter().map(|item| item.block).collect();
+            state.view.steps = vec![None; items.len()];
+            state.view.index = 0;
+        }
+        let (script, report) = Report::compose(&items, prefs);
+        let script = zeroize::Zeroizing::new(script);
+        let mut index = 0;
+        let mut failed = false;
+        'cards: while index < items.len() && self.active() {
+            self.show_report_card(&items, index);
+            let item = &items[index];
+            let online = report.contains(index);
+            let mut done = None;
+            let mut cursor = None;
+            let ticket = self.signals.voice.load(SeqCst);
+            let mut after = index + 1;
+            if !item.failed
+                && !item.speech.is_empty()
+                && let Some(voice) = speech_settings(item.block, prefs)
+                && (!voice.online || online && !failed)
+            {
+                let (tx, rx) = mpsc::channel();
+                let routine = if online {
+                    let playback = report.playback(index);
+                    cursor = Some(playback.position.clone());
+                    after = report.run_end(index);
+                    Some(playback)
+                } else {
+                    None
+                };
+                let text = if online {
+                    script.to_string()
+                } else {
+                    item.speech.clone()
+                };
+                if self
+                    .speech
+                    .try_send(Utterance {
+                        routine,
+                        turn: None,
+                        ticket,
+                        text,
+                        prefs: voice,
+                        completion: Some(tx),
+                    })
+                    .is_ok()
+                {
+                    done = Some(rx);
+                } else {
+                    hub.state.lock().unwrap().view.note =
+                        "Fila de voz cheia. Exibindo os cartões.".into();
+                    failed = true;
+                }
+            }
+            let shown = Instant::now();
+            loop {
+                if let Some(pos) = &cursor {
+                    let now = pos.load(SeqCst);
+                    if now != index && now < after {
+                        index = now;
+                        self.show_report_card(&items, index);
+                    }
+                }
+                if let Some(rx) = &done {
+                    match rx.try_recv() {
+                        Ok(Ok(())) => {
+                            if online && report.estimated() {
+                                hub.state.lock().unwrap().view.note =
+                                    Presentation::ESTIMATED.into();
+                            }
+                            index = after;
+                            continue 'cards;
+                        }
+                        Ok(Err(e)) => {
+                            if online {
+                                failed = true;
+                            }
+                            hub.state.lock().unwrap().view.note = e.to_string();
+                            done = None;
+                            cursor = None;
+                        }
+                        Err(TryRecvError::Disconnected) => return false,
+                        Err(TryRecvError::Empty) => {}
+                    }
+                } else if shown.elapsed() >= Duration::from_millis(3400) {
+                    index += 1;
+                    continue 'cards;
+                }
+                let action = match controls.recv_timeout(Duration::from_millis(20)) {
+                    Ok(a) => a,
+                    Err(RecvTimeoutError::Timeout) if self.active() => continue,
+                    _ => Action::Stop,
+                };
+                if done.is_some() {
+                    let _ = self.signals.voice.compare_exchange(
+                        ticket,
+                        ticket.wrapping_add(1),
+                        SeqCst,
+                        SeqCst,
+                    );
+                }
+                match action {
+                    Action::Stop => return false,
+                    Action::Next => index += 1,
+                    Action::Repeat => {}
+                }
+                continue 'cards;
+            }
+        }
+        self.active()
+    }
 }
 
-fn upcoming(cards: &[Option<Vec<Item>>], group: usize, slide: usize) -> Option<&str> {
-    let current = cards.get(group)?.as_ref()?;
-    let next = current
-        .get(slide + 1)
-        .or_else(|| cards.get(group + 1)?.as_ref()?.first())?;
-    (next.block != crate::routines::Block::Agenda && !next.speech.is_empty() && !next.failed)
-        .then_some(&next.speech)
-}
 fn speech_settings(block: crate::routines::Block, prefs: &Settings) -> Option<Settings> {
     let mut voice = prefs.clone();
     if block == crate::routines::Block::Agenda {
@@ -475,97 +588,79 @@ mod tests {
     }
 
     #[test]
-    fn one_timeout_does_not_silence_the_next_card() {
+    fn one_report_follows_the_playhead_instead_of_the_card_timer() {
         let (e, jobs) = rig();
         let r = Routine {
             steps: vec![Block::Greeting, Block::Clock],
             ..Default::default()
         };
+        e.run_routine(
+            &r,
+            &Settings {
+                online: true,
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+        let job = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            job.text.contains("Hoje é"),
+            "missing second card from the combined narration"
+        );
+        assert_eq!(e.presentation().index, 0);
+        let p = job.routine.as_ref().unwrap();
+        p.position.store(1, SeqCst);
+        until(|| e.presentation().index == 1);
+        assert!(jobs.try_recv().is_err());
+        job.completion.as_ref().unwrap().send(Ok(())).unwrap();
+        until(|| !e.presenting());
+        assert!(jobs.try_recv().is_err());
+    }
+    #[test]
+    fn local_calendar_stays_between_sections_of_the_same_online_script() {
+        let (e, jobs) = rig();
+        let (tx, controls) = mpsc::channel();
+        let session = e.session();
         let prefs = Settings {
             online: true,
+            calendar_online: false,
+            calendar_speak: true,
             ..Default::default()
         };
-        e.run_routine(&r, &prefs, false).unwrap();
-        let first = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
-        first
-            .completion
-            .as_ref()
-            .unwrap()
-            .send(Err(crate::fish::Problem::Timeout.into()))
-            .unwrap();
-        until(|| !e.presentation().note.is_empty());
-        e.control_routine(Action::Next);
-        let second = jobs
-            .recv_timeout(Duration::from_secs(1))
-            .expect("clock should be narrated");
-        assert!(second.prefs.online);
-        assert_ne!(second.text, first.text);
-        e.stop();
+        let items = [
+            (Block::Greeting, "Bom dia."),
+            (Block::Agenda, "Reunião de planejamento."),
+            (Block::Clock, "Hoje é sexta-feira."),
+        ]
+        .into_iter()
+        .map(|(block, speech)| {
+            let mut item = Item::sample(block, &Routine::default());
+            item.speech = speech.into();
+            item
+        })
+        .collect();
+        let worker = thread::spawn(move || session.narrate_report(items, &prefs, &controls));
+        let next = || jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        let first = next();
+        assert!(first.prefs.online && first.routine.is_some());
+        assert!(first.text.contains("Hoje é") && !first.text.contains("planejamento"));
+        assert!(e.presentation().steps[1].is_none());
+        first.completion.as_ref().unwrap().send(Ok(())).unwrap();
+        let local = next();
+        assert_eq!(e.presentation().index, 1);
+        assert!(!local.prefs.online && local.routine.is_none());
+        assert_eq!(local.text, "Reunião de planejamento.");
+        local.completion.as_ref().unwrap().send(Ok(())).unwrap();
+        let last = next();
+        assert_eq!(e.presentation().index, 2);
+        assert!(last.prefs.online && last.routine.is_some());
+        assert_eq!(first.text, last.text);
+        assert!(e.presentation().steps.iter().all(Option::is_some));
+        last.completion.as_ref().unwrap().send(Ok(())).unwrap();
+        assert!(worker.join().unwrap());
+        drop(tx);
     }
-
-    #[test]
-    fn lookahead_only_uses_the_immediate_public_card() {
-        let r = Routine::default();
-        let card = |b| Item::local(b, &r, Clock::now());
-        let mut groups = vec![Some(vec![card(Block::Greeting)]), None];
-        assert!(upcoming(&groups, 0, 0).is_none());
-        groups[1] = Some(vec![card(Block::Agenda)]);
-        assert!(upcoming(&groups, 0, 0).is_none());
-        groups[1] = Some(vec![card(Block::Clock)]);
-        assert_eq!(
-            upcoming(&groups, 0, 0).unwrap(),
-            groups[1].as_ref().unwrap()[0].speech
-        );
-        assert!(upcoming(&groups, 1, 0).is_none());
-        groups[0] = Some(vec![card(Block::News), card(Block::News)]);
-        groups[0].as_mut().unwrap()[1].speech = "Segunda notícia".into();
-        assert_eq!(upcoming(&groups, 0, 0), Some("Segunda notícia"));
-    }
-    #[test]
-    fn prepare_once_while_current_card_is_playing_and_promote_it_on_next() {
-        use crate::fish::{Packet, spawn_stream};
-        let (e, jobs) = rig();
-        let (tx, warm) = mpsc::channel();
-        let r = Routine {
-            steps: vec![Block::Greeting, Block::Clock],
-            ..Default::default()
-        };
-        e.session()
-            .launch(
-                r,
-                Settings {
-                    online: true,
-                    ..Default::default()
-                },
-                false,
-                move |text| {
-                    tx.send(text.to_owned()).unwrap();
-                    spawn_stream(None, |_| Ok(Box::new(std::io::Cursor::new(vec![0, 64]))))
-                },
-            )
-            .unwrap();
-        let first = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(warm.try_recv().is_err());
-        first
-            .routine
-            .as_ref()
-            .unwrap()
-            .downloaded
-            .store(true, SeqCst);
-        let planned = warm.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(e.presentation().index, 0);
-        e.control_routine(Action::Next);
-        let mut second = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(planned, second.text);
-        let ready = second.routine.take().unwrap().prepared.unwrap();
-        assert!(
-            matches!(ready.packets.recv_timeout(Duration::from_secs(1)),Ok(Packet::Pcm(data)) if data==vec![0.5])
-        );
-        e.control_routine(Action::Stop);
-        until(|| !e.presenting());
-        assert!(warm.try_recv().is_err());
-    }
-
     fn until(f: impl Fn() -> bool) {
         let start = Instant::now();
         while !f() {

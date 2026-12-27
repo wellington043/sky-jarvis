@@ -1,4 +1,5 @@
 //! Fish Audio settings are separate from preferences, screenshots and Git.
+pub(crate) mod report;
 use crate::settings;
 use anyhow::{Context, Result, bail, ensure};
 use std::{env, fs, io::Read, path::Path, time::Duration};
@@ -182,9 +183,6 @@ impl std::fmt::Display for Problem {
 }
 impl std::error::Error for Problem {}
 
-pub(crate) fn transient(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<Problem>().is_some_and(|p| p.transient())
-}
 impl Problem {
     fn from_io(error: &std::io::Error) -> Self {
         use std::io::ErrorKind::*;
@@ -385,6 +383,8 @@ type Fingerprint = [u8; 32];
 struct Clip {
     id: Fingerprint,
     saved: std::time::Instant,
+    marks: Vec<Option<usize>>,
+    estimated: bool,
     pcm: Zeroizing<Vec<f32>>,
 }
 
@@ -417,6 +417,8 @@ impl Cache {
         self.entries.push_back(Clip {
             id,
             saved: std::time::Instant::now(),
+            marks: vec![],
+            estimated: false,
             pcm,
         });
     }
@@ -482,10 +484,7 @@ fn render(
 static POOL: std::sync::LazyLock<std::sync::Mutex<Cache>> =
     std::sync::LazyLock::new(Default::default);
 
-pub(crate) struct RoutineAudio {
-    pub downloaded: Arc<AtomicBool>,
-    pub prepared: Option<Stream>,
-}
+pub(crate) use report::Playback as RoutineAudio;
 
 pub(crate) struct Stream {
     pub packets: mpsc::Receiver<Packet>,

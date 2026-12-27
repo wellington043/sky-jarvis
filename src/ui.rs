@@ -1139,7 +1139,14 @@ impl App {
         } else if self.engine.playing() && self.voice_stage == Stage::Retrying {
             "Nova tentativa com a mesma voz da Fish Audio…".into()
         } else if self.engine.playing() && self.voice_stage == Stage::Contacting {
-            "Aguardando áudio da Fish Audio…".into()
+            if self.engine.presenting() {
+                format!(
+                    "Aguardando a narração da Fish Audio · {} s",
+                    self.voice_since.elapsed().as_secs()
+                )
+            } else {
+                "Aguardando áudio da Fish Audio…".into()
+            }
         } else if self.engine.playing() && self.voice_stage == Stage::Playing {
             if self.engine.presenting() {
                 "Narrando o resumo…".into()
@@ -1302,16 +1309,14 @@ impl eframe::App for App {
             self.permission.dialog(ctx, &self.engine);
         }
         self.permission.dialog(ctx, &self.engine);
-        ctx.request_repaint_after(Duration::from_millis(if self.mode.is_some() {
-            33
-        } else if self.engine.presenting()
-            || self.engine.playing()
-            || self.downloading
-            || self.permission.busy
-        {
-            100
-        } else {
-            340
-        }));
+        ctx.request_repaint_after(Duration::from_millis(
+            if self.mode.is_some() || self.engine.presenting() {
+                33
+            } else if self.engine.playing() || self.downloading || self.permission.busy {
+                100
+            } else {
+                340
+            },
+        ));
     }
 }

@@ -2649,10 +2649,11 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "sky-jarvis"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "ab_glyph",
  "anyhow",
+ "base64",
  "chrono",
  "cpal",
  "eframe",
