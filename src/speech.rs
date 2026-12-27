@@ -1,4 +1,4 @@
-//! Windows and optional Fish Audio synthesis. Never switch providers on failure.
+//! Windows, Jarvis Offline and Fish Audio synthesis. Never switch providers on failure.
 use crate::settings::Settings;
 use anyhow::{Context, Result, bail, ensure};
 use cpal::{FromSample, SizedSample, traits::*};
@@ -131,9 +131,17 @@ fn output<T: SizedSample + FromSample<f32>>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Contacting,
+    Local,
     Retrying,
     Playing,
     Complete,
+}
+fn streamed(p: &Settings) -> bool {
+    p.online || p.qwen
+}
+fn check_route(p: &Settings) -> Result<()> {
+    ensure!(!(p.qwen && p.online), "Escolha apenas um provedor de voz.");
+    Ok(())
 }
 pub(crate) fn play(
     text: &str,
@@ -151,7 +159,8 @@ pub(crate) fn play(
         prefs.volume > 0,
         "O volume do Sky Jarvis está em zero. Aumente em Voz e leitura."
     );
-    let (samples, rate) = if prefs.online {
+    check_route(prefs)?;
+    let (samples, rate) = if streamed(prefs) {
         (vec![], 24000)
     } else {
         local_pcm(text, prefs)?
@@ -196,7 +205,25 @@ pub(crate) fn play(
     };
     stream.play()?;
     let mut transmission = Ok(());
-    if prefs.online {
+    if prefs.qwen {
+        status(Stage::Local);
+        let mut started = false;
+        transmission = crate::qwen::synthesize(text, prefs, current, |pcm| {
+            while queue.lock().unwrap().len() > 24000 * 4 && current() {
+                ensure!(healthy(), "O Windows interrompeu o áudio.");
+                std::thread::sleep(Duration::from_millis(12));
+            }
+            if current() {
+                ensure!(healthy(), "O Windows interrompeu o áudio.");
+                queue.lock().unwrap().extend(pcm);
+                if !started {
+                    status(Stage::Playing);
+                    started = true;
+                }
+            }
+            Ok(())
+        });
+    } else if prefs.online {
         if !current() {
             return Ok(());
         }
@@ -323,5 +350,32 @@ mod tests {
             pump(&rx, &queue, || active, || true, |_| {}).unwrap();
             assert_eq!(queue.lock().unwrap().len(), if active { 900 } else { 0 });
         }
+    }
+}
+
+#[cfg(test)]
+mod offline_routing {
+    use super::*;
+    #[test]
+    fn qwen_must_stream_even_when_no_windows_voice_is_selected() {
+        let s = Settings {
+            qwen: true,
+            ..Default::default()
+        };
+        assert!(streamed(&s));
+        assert!(!streamed(&Settings::default()));
+        assert!(streamed(&Settings {
+            online: true,
+            ..Default::default()
+        }));
+    }
+    #[test]
+    fn offline_selection_has_no_implicit_cloud_fallback() {
+        let settings = Settings {
+            qwen: true,
+            online: true,
+            ..Default::default()
+        };
+        assert!(check_route(&settings).is_err());
     }
 }

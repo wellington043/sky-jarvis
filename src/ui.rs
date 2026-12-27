@@ -30,6 +30,7 @@ pub struct App {
     reading_updated: Instant,
     permission: crate::permission::Permission,
     fish: crate::fish_form::Form,
+    offline: crate::voice_form::Form,
     consultas: crate::consultas::Panel,
     settings: Settings,
     training: Training,
@@ -91,6 +92,7 @@ impl App {
             reading_updated: Instant::now(),
             permission: crate::permission::Permission::new(),
             fish: crate::fish_form::Form::new(),
+            offline: Default::default(),
             consultas: crate::consultas::Panel::default(),
             settings,
             training,
@@ -317,6 +319,7 @@ impl App {
             ("Falha de leitura", "Trecho disponível", RED)
         } else if self.engine.playing() {
             match self.voice_stage {
+                Stage::Local => ("Jarvis Offline", elapsed.as_str(), ACCENT),
                 Stage::Contacting => ("Fish Audio", elapsed.as_str(), ACCENT),
                 Stage::Retrying => ("2ª tentativa", elapsed.as_str(), ACCENT),
                 Stage::Playing => ("Reproduzindo", "Saída do Windows", GREEN),
@@ -544,11 +547,7 @@ impl App {
         }
         let left = row(2.).left() + 22.;
         let (state, hint, tint) = self.playback();
-        let provider = if self.settings.online {
-            "Fish Audio"
-        } else {
-            "Windows"
-        };
+        let provider = self.settings.provider();
         title(ui, left, y + 70., state, 15.5, tint);
         txt(
             ui,
@@ -770,20 +769,16 @@ impl App {
         card(ui, r(x, top + 123., w, 305.));
         title(ui, a, top + 159., "Voz de resposta", 20., INK);
         let prefs = &mut self.settings;
-        let mut source = prefs.online as usize;
-        tabs(
-            ui,
-            "provider",
-            r(a, top + 181., 338., 48.),
-            &[("Windows", Icon::Sound), ("Fish Audio", Icon::Wave)],
-            &mut source,
-        );
-        if source == 0 && prefs.online {
+        let was_fish = prefs.online;
+        crate::voice_form::provider(ui, a, top, prefs);
+        if was_fish && !prefs.online {
             self.fish.reset(ui);
         }
-        prefs.online = source == 1;
         let mut notice = None;
-        if prefs.online {
+        let mut ready = true;
+        if prefs.qwen {
+            ready = self.offline.draw(ui, a, w, top, prefs);
+        } else if prefs.online {
             notice = self.fish.draw(ui, x, w, top);
         } else {
             title(ui, a, top + 270., "Voz do Windows", 15., INK);
@@ -817,14 +812,16 @@ impl App {
             ) {
                 self.engine.silence();
             }
-        } else if button(
-            ui,
-            r(b, top + 181., 190., 48.),
-            "Ouvir exemplo",
-            Icon::Play,
-            ACCENT,
-            WHITE,
-        ) {
+        } else if ready
+            && button(
+                ui,
+                r(b, top + 181., 190., 48.),
+                "Ouvir exemplo",
+                Icon::Play,
+                ACCENT,
+                WHITE,
+            )
+        {
             if prefs.online
                 && let Some(message) = self.fish.warning()
             {
@@ -861,7 +858,9 @@ impl App {
             ui,
             a,
             top + 583.,
-            if prefs.online {
+            if prefs.qwen {
+                "A voz é gerada neste PC. O primeiro uso pode levar alguns segundos para carregar."
+            } else if prefs.online {
                 "A Fish Audio recebe o texto do exemplo e da leitura. Pode haver cobrança."
             } else {
                 "O Windows reconhece o texto da janela de respostas localmente."
@@ -1049,6 +1048,12 @@ impl App {
         } else {
             self.permission.header(ui, &self.engine, right);
         }
+        if let Some(done) = self.offline.poll() {
+            match done {
+                Ok(msg) => self.message(msg, false),
+                Err(msg) => self.message(msg, true),
+            }
+        }
         let before = self.settings.clone();
         let top = (h - 680.) * 0.5 - 7.;
         let inner = w.min(928.);
@@ -1101,6 +1106,9 @@ impl App {
             }
         }
         if self.settings != before {
+            if before.qwen && (!self.settings.qwen || !self.settings.keep_warm) {
+                sky_jarvis::qwen::release();
+            }
             self.engine
                 .set_routines(&self.routines.book, &self.settings);
             let enabled = self.settings.floating_orb;
@@ -1136,6 +1144,11 @@ impl App {
             error
         } else if orb_failed {
             "Falha no Orb. Feche outra instância e reative o Orb flutuante.".to_owned()
+        } else if self.engine.playing() && self.voice_stage == Stage::Local {
+            format!(
+                "Preparando a voz neste computador   ·   {} s",
+                self.voice_since.elapsed().as_secs()
+            )
         } else if self.engine.playing() && self.voice_stage == Stage::Retrying {
             "Nova tentativa com a mesma voz da Fish Audio…".into()
         } else if self.engine.playing() && self.voice_stage == Stage::Contacting {
@@ -1312,7 +1325,11 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(
             if self.mode.is_some() || self.engine.presenting() {
                 33
-            } else if self.engine.playing() || self.downloading || self.permission.busy {
+            } else if self.engine.playing()
+                || self.downloading
+                || self.offline.downloading()
+                || self.permission.busy
+            {
                 100
             } else {
                 340

@@ -345,11 +345,7 @@ impl Panel {
         let w = area.width();
         let top = area.top();
         let half = (w - 18.) / 2.;
-        let voice = if prefs.online {
-            "Fish Audio"
-        } else {
-            "Windows"
-        };
+        let voice = prefs.provider();
         title(ui, x, top + 111., "Consultas diretas", 22., INK);
         ui.add_enabled_ui(!locked, |ui| {
             toggle(

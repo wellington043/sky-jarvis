@@ -15,3 +15,5 @@ pub mod calendar;
 pub mod news;
 
 pub mod messages;
+
+pub mod qwen;

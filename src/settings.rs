@@ -35,6 +35,9 @@ pub struct Settings {
     pub rate: f64,
     pub voice: String,
     pub online: bool,
+    pub qwen: bool,
+    pub timbre: usize,
+    pub keep_warm: bool,
     pub read: bool,
     pub marked: bool,
     pub floating_orb: bool,
@@ -57,6 +60,9 @@ impl Default for Settings {
             rate: 1.,
             voice: String::new(),
             online: false,
+            qwen: false,
+            timbre: 0,
+            keep_warm: true,
             read: false,
             marked: true,
             floating_orb: true,
@@ -72,11 +78,22 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn provider(&self) -> &'static str {
+        if self.qwen {
+            "Jarvis Offline"
+        } else if self.online {
+            "Fish Audio"
+        } else {
+            "Windows"
+        }
+    }
     pub fn load() -> Self {
         let mut s: Self = read("preferences.json").unwrap_or_default();
         s.sensitivity = s.sensitivity.clamp(0.002, 0.04);
         s.rate = s.rate.clamp(0.75, 1.5);
         s.volume = s.volume.min(100);
+        s.online &= !s.qwen;
+        s.timbre = s.timbre.min(2);
         s.city = s.city.filter(|c| c.valid());
         s.idle_seconds = s.idle_seconds.clamp(5, 90);
         if !valid_name(&s.wake) {

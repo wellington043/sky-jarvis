@@ -250,3 +250,20 @@ fn older_preferences_get_a_timeout_and_keep_user_settings() {
     let got: Settings = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert!(got == prefs);
 }
+
+#[test]
+fn qwen_selection_preserves_windows_voice_and_never_enables_fish() {
+    let old: Settings = serde_json::from_str(r#"{"voice":"pt-BR","online":true}"#).unwrap();
+    let legacy = serde_json::to_value(&old).unwrap();
+    assert_eq!(legacy["online"], true);
+    assert_eq!(legacy["qwen"], false);
+    let p: Settings =
+        serde_json::from_str(r#"{"qwen":true,"timbre":2,"voice":"pt-BR","keep_warm":false}"#)
+            .unwrap();
+    let saved = serde_json::to_value(&p).unwrap();
+    assert_eq!(saved["qwen"], true);
+    assert_eq!(saved["timbre"], 2);
+    assert_eq!(saved["keep_warm"], false);
+    assert_eq!(saved["voice"], "pt-BR");
+    assert!(!p.online);
+}

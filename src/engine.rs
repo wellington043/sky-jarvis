@@ -503,7 +503,7 @@ impl Engine {
     pub fn preview(&self, prefs: &Settings) {
         self.silence();
         self.session().say(
-            "Olá! A voz está configurada. Tudo pronto para começar.".into(),
+            if prefs.qwen {"Boa noite, senhor. Seus sistemas estão operacionais. Devo preparar o resumo para amanhã?"}else{"Olá! A voz está configurada. Tudo pronto para começar."}.into(),
             prefs,
         );
     }

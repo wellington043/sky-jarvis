@@ -29,7 +29,7 @@ jobs:
         run: cargo +stable build --locked --release
       - name: Conferir executáveis
         run: |
-          Get-Item -ErrorAction Stop .\target\release\sky-jarvis.exe, .\target\release\sky-jarvis-access.exe
+          Get-Item -ErrorAction Stop .\target\release\sky-jarvis.exe, .\target\release\sky-jarvis-access.exe, .\target\release\sky-jarvis-voice.exe
       - name: Testes sem acesso ao microfone
         run: |
           $env:PATH = "$PWD\target\release;$env:PATH"

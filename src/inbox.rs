@@ -351,6 +351,8 @@ impl Panel {
             "Conclua a conversa para alterar os ajustes."
         } else if mode.is_some() {
             "Pause a escuta para editar as preferências."
+        } else if prefs.qwen {
+            "Jarvis Offline. A narração fica neste PC."
         } else if opt.online && !prefs.online {
             "Selecione a Fish Audio em Voz para usá-la aqui."
         } else {

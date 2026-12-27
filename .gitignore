@@ -6,6 +6,7 @@
 *.npz
 *.onnx
 *.safetensors
+*.gguf
 *.wav
 *.pcm
 *.mp3

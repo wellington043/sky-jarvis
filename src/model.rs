@@ -42,7 +42,7 @@ pub fn installed() -> bool {
         .iter()
         .all(|(file, size, _)| fs::metadata(directory().join(file)).is_ok_and(|m| m.len() == *size))
 }
-fn valid(path: &Path, size: u64, digest: &str) -> bool {
+pub(crate) fn valid(path: &Path, size: u64, digest: &str) -> bool {
     let Ok(mut f) = fs::File::open(path) else {
         return false;
     };
@@ -60,16 +60,24 @@ pub fn https() -> Result<ureq::AgentBuilder> {
         .timeout_read(Duration::from_secs(40)))
 }
 pub fn install(progress: impl Fn(f32)) -> Result<()> {
-    let dir = directory();
-    fs::create_dir_all(&dir)?;
-    let total = FILES.iter().map(|f| f.1).sum::<u64>();
+    download(&directory(), BASE, &FILES, progress)
+}
+
+pub(crate) fn download(
+    dir: &Path,
+    source: &str,
+    files: &[(&str, u64, &str)],
+    progress: impl Fn(f32),
+) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let total = files.iter().map(|f| f.1).sum::<u64>();
     let mut done = 0;
     let client = https()?.redirects(6).build();
-    for (name, size, digest) in FILES {
+    for &(name, size, digest) in files {
         let path = dir.join(name);
         if !valid(&path, size, digest) {
             let tmp = dir.join(format!("{name}.partial"));
-            let url = format!("{BASE}/{name}");
+            let url = format!("{source}/{name}");
             let mut stream = client
                 .get(&url)
                 .call()

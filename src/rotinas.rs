@@ -408,7 +408,9 @@ impl Editor {
         toggle(
             ui,
             r(x, y + 149., w, 36.),
-            if prefs.online {
+            if prefs.qwen {
+                "Narrar com Jarvis Offline"
+            } else if prefs.online {
                 "Narrar com Fish Audio"
             } else {
                 "Narrar com a voz do Windows"

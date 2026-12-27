@@ -50,7 +50,7 @@ O campo precisa estar vazio e o microfone do Skydive, desligado. Se o aviso sumi
 
 Em perfis novos, o monitor e a narração online de mensagens vêm desligados. A [permissão do Windows](https://learn.microsoft.com/en-us/windows/apps/design/shell/tiles-and-notifications/notification-listener) dá acesso a notificações de vários aplicativos. O painel filtra o identificador do aplicativo antes de interpretar o conteúdo. Para navegadores autorizados, confere também a origem do site. O Jarvis não grava notificações e rascunhos em disco.
 
-Se você habilitar **Permitir leitura com a Fish Audio** e escolher essa voz na aba **Voz**, o serviço recebe o que for narrado, inclusive nomes, mensagens e respostas ditadas. A voz local do Windows é a alternativa para manter a narração no computador. Os filtros tentam bloquear senhas, códigos e avisos financeiros, mas podem errar. A confirmação por voz reconhece a frase e não autentica a identidade de quem falou. Pause a escuta em ambientes compartilhados.
+Se você habilitar **Permitir leitura com a Fish Audio** e escolher essa voz na aba **Voz**, o serviço recebe o que for narrado, inclusive nomes, mensagens e respostas ditadas. As opções Windows e Jarvis Offline mantêm a narração no computador. Os filtros tentam bloquear senhas, códigos e avisos financeiros, mas podem errar. A confirmação por voz reconhece a frase e não autentica a identidade de quem falou. Pause a escuta em ambientes compartilhados.
 
 ## Rotinas e protocolo de bom dia
 
@@ -101,7 +101,7 @@ A integração lê uma agenda. O Google fornece um arquivo iCal que pode conter 
 
 O endereço é protegido pelo Windows em `calendar.dat`. Em **Gerenciar agenda**, use **Desconectar** para removê-lo. Para invalidar um endereço exposto, redefina-o também no Google. Eventos privados e confidenciais aparecem como **Compromisso privado**. O título, a descrição e os participantes desses eventos ficam fora da narração.
 
-A narração da agenda usa a voz local do Windows por padrão. Para usar a Fish Audio, escolha-a em **Voz** e habilite **Permitir horários e títulos na Fish Audio** nas opções da agenda. Nesse caso, a Fish Audio recebe o texto narrado, incluindo horários e títulos permitidos. O endereço iCal, as notas, os convidados e os campos de localização ficam fora da narração. Para manter apenas os cartões de agenda, desligue **Narrar compromissos**.
+A agenda usa a voz do Windows por padrão ou o Jarvis Offline quando selecionado. Para usar a Fish Audio, escolha-a em **Voz** e habilite **Permitir horários e títulos na Fish Audio** nas opções da agenda. Nesse caso, a Fish Audio recebe o texto narrado, incluindo horários e títulos permitidos. O endereço iCal, as notas, os convidados e os campos de localização ficam fora da narração. Para manter apenas os cartões de agenda, desligue **Narrar compromissos**.
 
 ## Consultas diretas
 
@@ -155,6 +155,8 @@ cargo build --release --locked
 .\target\release\sky-jarvis.exe
 ```
 
+Para incluir o Jarvis Offline, [compile também a biblioteca nativa](docs/qwen.md).
+
 Ao copiar o executável, mantenha ao lado dele o auxiliar `sky-jarvis-access.exe` e as DLLs de sherpa-onnx e ONNX Runtime geradas na mesma pasta. Usar outra versão do runtime pode impedir a inicialização.
 
 ## Primeiros passos
@@ -207,6 +209,21 @@ A leitura automática vem desligada. Ao habilitá-la, o aplicativo usa a captura
 
 A leitura funciona durante a escuta ativa. Confira o cartão **Voz** em **Início** se uma resposta ficar em silêncio. Ele mostra se a leitura está pausada, se a janela ou o texto ainda não foram detectados e se faltou o prefixo ou houve bloqueio por conteúdo sensível. Para verificar a voz separadamente, use **Ouvir exemplo**.
 
+### Jarvis Offline
+
+![Três timbres do Jarvis Offline e o controle para manter o modelo na memória](docs/jarvis-offline.png)
+
+1. Abra **Voz** e escolha **Jarvis Offline**. Se o painel estiver bloqueado, pause a escuta antes de editar.
+2. Clique em **Baixar modelo**. A primeira instalação transfere cerca de 2,44 GB do Hugging Face. **Verificar** confere os arquivos por SHA-256 e baixa novamente os que estiverem ausentes ou corrompidos.
+3. Selecione **Clássico**, **Grave** ou **Direto** e clique em **Ouvir exemplo**. O painel salva o timbre e o volume automaticamente.
+4. Deixe **Manter na memória** ligado para reduzir a espera entre falas. Desligue para liberar a memória da GPU depois de cada síntese. A primeira execução pode levar dezenas de segundos para conferir o modelo, preparar a GPU e gerar áudio. Interromper uma geração em andamento também pode descarregar o modelo.
+
+A síntese usa [Qwen3-TTS 1.7B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) em Q8 e o decodificador de 12 Hz em BF16. A seleção vale para as respostas do Skydive, consultas, rotina, agenda e notificações com narração habilitada. Os cartões da rotina acompanham a reprodução de cada trecho. A voz local funciona sem chave ou conexão depois do download. O Skydive e as consultas a fontes externas ainda dependem dos respectivos serviços.
+
+O processo local `sky-jarvis-voice.exe` recebe o texto por um canal privado e devolve áudio mono de 24 kHz em blocos. Falhas de síntese são sinalizadas no painel. O aplicativo só volta a usar a Fish Audio se você a selecionar. A chave salva é preservada.
+
+Os modelos ficam em `%LOCALAPPDATA%\SkyJarvis\community\models\qwen3-tts`. A pasta do aplicativo deve incluir `sky-jarvis-voice.exe` e `sky-qwen.dll`. O modelo foi testado no Windows x64 com GPU NVIDIA e Vulkan. Para a compilação a partir do código-fonte, veja [Motor de voz e licenças](docs/qwen.md).
+
 ### Fish Audio (opcional)
 
 1. Em **Voz**, selecione **Fish Audio**.
@@ -218,7 +235,7 @@ A leitura funciona durante a escuta ativa. Confira o cartão **Voz** em **Iníci
 
 O Windows protege a chave e o ID da voz com DPAPI no arquivo local `fish.dat`. Você pode trocar a chave, alterar apenas o ID da voz ou usar **Remover chave** para apagar ambos. Para manter a chave já salva, deixe o campo da chave vazio ao atualizar o ID.
 
-A configuração do painel tem prioridade sobre as variáveis de ambiente `FISH_AUDIO_API_KEY` e `FISH_AUDIO_VOICE_ID`. Se remover a configuração do painel, as variáveis voltam a valer. Para usar apenas a síntese local, selecione **Windows**.
+A configuração do painel tem prioridade sobre as variáveis de ambiente `FISH_AUDIO_API_KEY` e `FISH_AUDIO_VOICE_ID`. Se remover a configuração do painel, as variáveis voltam a valer. Para usar a síntese local, selecione **Windows** ou **Jarvis Offline**.
 
 A síntese online envia ao provedor o texto a ser lido, inclusive a frase de exemplo. Pode haver cobrança. O aplicativo informa falhas e mantém o provedor selecionado.
 

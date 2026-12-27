@@ -216,7 +216,7 @@ impl Form {
             } else if prefs.calendar_online && prefs.online {
                 "Fish Audio ativa. Eventos privados ficam sem título."
             } else {
-                "Voz local do Windows. Os eventos ficam neste PC."
+                "Voz local. Os eventos ficam neste PC."
             };
             line_text(ui, b, y + 457., col, mode, 14., ACCENT);
         });

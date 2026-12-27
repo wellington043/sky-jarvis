@@ -9,6 +9,7 @@ mod permission;
 mod rotinas;
 mod sky;
 mod ui;
+mod voice_form;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
