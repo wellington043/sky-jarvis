@@ -131,14 +131,59 @@ impl Surface {
                 [118, 230, 255]
             },
         );
-        s.label(font, &c.value, 54., 30., [251, 253, 255]);
-        s.label(font, &c.detail, 82., 17., [225, 238, 255]);
+        // Long headlines need multiple lines at a readable size, even at 100% DPI.
+        let mut lines = vec![String::new()];
+        let scaled = font.as_scaled(16.);
+        for word in c.detail.split_whitespace() {
+            let last = lines.last_mut().unwrap();
+            let width = last
+                .chars()
+                .chain(" ".chars())
+                .chain(word.chars())
+                .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+                .sum::<f32>();
+            if !last.is_empty() && width > 299. {
+                lines.push(word.to_owned());
+            } else {
+                if !last.is_empty() {
+                    last.push(' ');
+                }
+                last.push_str(word);
+            }
+        }
+        if lines.len() > 3 {
+            lines.truncate(3);
+            lines[2].push('…');
+        }
+        let long = lines.len() > 1;
+        s.label(
+            font,
+            &c.value,
+            if long { 44. } else { 54. },
+            if long { 23. } else { 30. },
+            [251, 253, 255],
+        );
+        for (i, line) in lines.iter().enumerate() {
+            s.label(
+                font,
+                line,
+                if long { 64. + i as f32 * 16. } else { 82. },
+                if long { 16. } else { 17. },
+                [225, 238, 255],
+            );
+        }
         let stamp = if c.stamp.is_empty() && c.preview {
             "Dados de exemplo"
         } else {
             &c.stamp
         };
-        s.label(font, stamp, 106., 15., [173, 192, 230]);
+        s.label(
+            font,
+            stamp,
+            if long { 113. } else { 106. },
+            15.,
+            [173, 192, 230],
+        );
         s
     }
 }

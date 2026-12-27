@@ -54,22 +54,23 @@ impl App {
         let engine = Engine::default();
         let routines = crate::rotinas::Editor::new(&engine, &settings);
         let feed = engine.routine_feed();
-        let page =
-            if std::env::args_os().any(|arg| arg == "--routines" || arg == "--routine-preview") {
-                4
-            } else if std::env::args_os().any(|arg| arg == "--queries") {
-                3
-            } else if std::env::args_os().any(|arg| arg == "--voice-settings") {
-                2
-            } else if cfg!(feature = "screenshot") {
-                std::env::var("SKY_JARVIS_PAGE")
-                    .ok()
-                    .and_then(|s| s.parse().ok())
-                    .filter(|p| *p < PAGES.len())
-                    .unwrap_or(0)
-            } else {
-                0
-            };
+        let page = if std::env::args_os()
+            .any(|arg| arg == "--routines" || arg == "--routine-preview" || arg == "--calendar")
+        {
+            4
+        } else if std::env::args_os().any(|arg| arg == "--queries") {
+            3
+        } else if std::env::args_os().any(|arg| arg == "--voice-settings") {
+            2
+        } else if cfg!(feature = "screenshot") {
+            std::env::var("SKY_JARVIS_PAGE")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|p| *p < PAGES.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
         Self {
             sky: crate::sky::Sky::new(ctx),
             engine,
@@ -1041,7 +1042,7 @@ impl App {
             4 => self.routines.show(
                 ui,
                 r(left, top, inner, 610.),
-                &self.settings,
+                &mut self.settings,
                 &self.engine,
                 self.sky.orb.id(),
                 self.permission.busy,

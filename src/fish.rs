@@ -119,7 +119,7 @@ fn read(path: &Path) -> Result<Option<Credentials>> {
 }
 
 // Current-user DPAPI only. Never write a plaintext fallback on failure.
-fn dpapi(bytes: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn dpapi(bytes: &[u8], protect: bool) -> Result<Zeroizing<Vec<u8>>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(bytes.len())?,
         pbData: bytes.as_ptr().cast_mut(),

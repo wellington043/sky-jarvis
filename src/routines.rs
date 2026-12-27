@@ -18,13 +18,17 @@ pub enum Block {
     Dollar,
     Euro,
     Bitcoin,
+    News,
+    Agenda,
 }
 impl Block {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Greeting,
         Self::Clock,
         Self::Today,
         Self::Dollar,
+        Self::News,
+        Self::Agenda,
         Self::Tomorrow,
         Self::Euro,
         Self::Bitcoin,
@@ -38,11 +42,13 @@ impl Block {
             Self::Dollar => "Dólar",
             Self::Euro => "Euro",
             Self::Bitcoin => "Bitcoin",
+            Self::News => "Tecnologia",
+            Self::Agenda => "Google Agenda",
         }
     }
     pub fn query(self) -> Option<Query> {
         Some(match self {
-            Self::Greeting | Self::Clock => return None,
+            Self::Greeting | Self::Clock | Self::News | Self::Agenda => return None,
             Self::Today | Self::Tomorrow => Query::Weather {
                 tomorrow: self == Self::Tomorrow,
             },
@@ -67,7 +73,7 @@ impl Default for Routine {
         Self {
             phrase: "Bom dia".into(),
             address: "senhor".into(),
-            steps: Block::ALL[..4].to_vec(),
+            steps: Block::ALL[..6].to_vec(),
             speak: true,
             scheduled: false,
             time: "07:00".into(),
@@ -303,6 +309,7 @@ pub struct Item {
     pub stamp: String,
     pub speech: String,
     pub failed: bool,
+    pub link: Option<String>,
 }
 impl Item {
     pub fn local(block: Block, r: &Routine, now: Clock) -> Self {
@@ -332,6 +339,7 @@ impl Item {
             detail,
             speech,
             stamp: String::new(),
+            link: None,
             failed: false,
         }
     }
@@ -353,6 +361,7 @@ impl Item {
                     detail: a.detail,
                     stamp,
                     speech: a.speech,
+                    link: None,
                     failed: false,
                 }
             }
@@ -362,9 +371,46 @@ impl Item {
                 detail: e.to_string(),
                 stamp: String::new(),
                 speech: String::new(),
+                link: None,
                 failed: true,
             },
         }
+    }
+    pub fn examples(block: Block, r: &Routine) -> Vec<Self> {
+        let examples: &[(&str, &str)] = match block {
+            Block::News => &[
+                (
+                    "Tecnologia",
+                    "Novo laboratório abre espaço para a pesquisa em robótica",
+                ),
+                (
+                    "Tecnologia",
+                    "Universidades testam sensores que ajudam a economizar energia",
+                ),
+                (
+                    "Tecnologia",
+                    "Aplicativo de código aberto facilita a leitura de livros digitais",
+                ),
+            ],
+            Block::Agenda => &[
+                ("09:30 – 10:00", "Reunião de planejamento"),
+                ("14:00 – 15:00", "Compromisso privado"),
+            ],
+            _ => return vec![Self::sample(block, r)],
+        };
+        examples
+            .iter()
+            .enumerate()
+            .map(|(i, (value, detail))| Self {
+                block,
+                value: (*value).into(),
+                detail: (*detail).into(),
+                stamp: format!("Exemplo · {} de {}", i + 1, examples.len()),
+                speech: String::new(),
+                failed: false,
+                link: None,
+            })
+            .collect()
     }
     pub fn sample(block: Block, r: &Routine) -> Self {
         let clock = Clock {
@@ -379,6 +425,11 @@ impl Item {
             Block::Dollar => ("R$ 5,20", "USD/BRL · Compra"),
             Block::Euro => ("R$ 6,10", "EUR/BRL · Compra"),
             Block::Bitcoin => ("R$ 340.000", "BTC/BRL · Compra"),
+            Block::News => (
+                "Tecnologia",
+                "Novo laboratório abre espaço para a pesquisa em robótica",
+            ),
+            Block::Agenda => ("09:30", "Reunião de planejamento"),
         };
         Self {
             block,
@@ -386,6 +437,7 @@ impl Item {
             detail: detail.into(),
             stamp: "Dados de exemplo".into(),
             speech: String::new(),
+            link: None,
             failed: false,
         }
     }
@@ -469,7 +521,7 @@ mod tests {
     #[test]
     fn sequence_and_personalized_greeting() {
         let mut r = Routine::default();
-        for b in Block::ALL[..4].iter() {
+        for b in Block::ALL[..6].iter() {
             r.toggle(*b);
         }
         assert!(r.validate("Jarvis").is_err());

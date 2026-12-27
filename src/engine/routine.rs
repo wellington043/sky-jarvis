@@ -115,12 +115,14 @@ impl Session {
             .unwrap()
             .config
             .as_ref()
-            .and_then(|(book, _)| book.find(text, &prefs.wake))
-            .cloned();
-        let Some(item) = item else {
+            .and_then(|(book, current)| {
+                book.find(text, &prefs.wake)
+                    .map(|r| (r.clone(), current.clone()))
+            });
+        let Some((item, current)) = item else {
             return false;
         };
-        if let Err(e) = self.begin_routine(item, prefs.clone(), false) {
+        if let Err(e) = self.begin_routine(item, current, false) {
             self.send(Event::Error(e.to_string()));
         }
         true
@@ -184,27 +186,41 @@ impl Session {
         preview: bool,
         controls: Receiver<Action>,
     ) -> bool {
+        use crate::routines::Block;
         let (data, results) = mpsc::channel();
         let hub = &self.signals.hub;
         let clock = Clock::now();
         let mut cards = vec![None; r.steps.len()];
         for (i, &block) in r.steps.iter().enumerate() {
             if preview {
-                cards[i] = Some(Item::sample(block, r));
+                cards[i] = Some(Item::examples(block, r));
+            } else if matches!(block, Block::News | Block::Agenda) {
+                let tx = data.clone();
+                thread::spawn(move || {
+                    let result = if block == Block::News {
+                        crate::news::headlines()
+                    } else {
+                        crate::calendar::today()
+                    };
+                    let group = result.unwrap_or_else(|e| vec![Item::remote(block, Err(e), None)]);
+                    let _ = tx.send((i, group));
+                });
             } else if let Some(q) = block.query() {
                 let tx = data.clone();
                 let city = prefs.city.clone();
                 let signals = self.signals.clone();
                 thread::spawn(move || {
                     let a = signals.service.lookup(q, city.as_ref(), false);
-                    let _ = tx.send((i, Item::remote(block, a, city.as_ref())));
+                    let _ = tx.send((i, vec![Item::remote(block, a, city.as_ref())]));
                 });
             } else {
-                cards[i] = Some(Item::local(block, r, clock));
+                cards[i] = Some(vec![Item::local(block, r, clock)]);
             }
         }
         drop(data);
         let mut index = 0;
+        let mut group = 0;
+        let mut slide = 0;
         let mut sound = r.speak && !preview;
         let wait = || match controls.recv_timeout(Duration::from_millis(65)) {
             Ok(a) => Some(a),
@@ -217,52 +233,71 @@ impl Session {
                 }
             }
         };
-        'steps: while index < cards.len() {
+        'steps: while group < cards.len() {
             let started = Instant::now();
             {
                 hub.state.lock().unwrap().view.index = index;
                 hub.feed.show(None);
             }
-            while cards[index].is_none() {
+            while cards[group].is_none() {
                 for (i, item) in results.try_iter() {
                     cards[i] = Some(item);
                 }
-                if cards[index].is_some() {
+                if cards[group].is_some() {
                     break;
                 }
                 if started.elapsed() > Duration::from_secs(12) {
-                    cards[index] = Some(Item::remote(
-                        r.steps[index],
+                    cards[group] = Some(vec![Item::remote(
+                        r.steps[group],
                         Err(anyhow::anyhow!("Tempo de consulta esgotado.")),
                         None,
-                    ));
+                    )]);
                     break;
                 }
                 match wait() {
                     Some(Action::Stop) => return false,
                     Some(Action::Next) => {
                         index += 1;
+                        group += 1;
                         continue 'steps;
                     }
                     _ => {}
                 }
             }
-            let item = cards[index].as_ref().unwrap();
-            hub.state.lock().unwrap().view.steps[index] = Some(item.clone());
+            let batch = cards[group].as_ref().unwrap();
+            let item = &batch[slide];
+            let total = {
+                let mut state = hub.state.lock().unwrap();
+                let v = &mut state.view;
+                if slide == 0 && v.steps[index].is_none() && batch.len() > 1 {
+                    v.blocks.splice(
+                        index..index,
+                        std::iter::repeat_n(item.block, batch.len() - 1),
+                    );
+                    v.steps
+                        .splice(index..index, std::iter::repeat_n(None, batch.len() - 1));
+                }
+                v.steps[index] = Some(item.clone());
+                v.steps.len()
+            };
             hub.feed.show(Some(sky_orb::Card {
                 title: item.block.title().into(),
                 value: item.value.clone(),
                 detail: item.detail.clone(),
                 stamp: item.stamp.clone(),
                 step: index + 1,
-                total: cards.len(),
+                total,
                 preview,
                 failed: item.failed,
             }));
             let shown = Instant::now();
             let ticket = self.signals.voice.load(SeqCst);
             let mut done = None;
-            if sound && !item.speech.is_empty() && self.active() {
+            if sound
+                && !item.speech.is_empty()
+                && self.active()
+                && let Some(voice) = speech_settings(item.block, prefs)
+            {
                 let (tx, rx) = mpsc::channel();
                 if self
                     .speech
@@ -270,7 +305,7 @@ impl Session {
                         turn: None,
                         ticket,
                         text: item.speech.clone(),
-                        prefs: prefs.clone(),
+                        prefs: voice,
                         completion: Some(tx),
                     })
                     .is_ok()
@@ -321,9 +356,25 @@ impl Session {
                 }
             }
             index += 1;
+            slide += 1;
+            if slide == batch.len() {
+                group += 1;
+                slide = 0;
+            }
         }
         true
     }
+}
+
+fn speech_settings(block: crate::routines::Block, prefs: &Settings) -> Option<Settings> {
+    let mut voice = prefs.clone();
+    if block == crate::routines::Block::Agenda {
+        if !prefs.calendar_speak {
+            return None;
+        }
+        voice.online &= prefs.calendar_online;
+    }
+    Some(voice)
 }
 
 #[cfg(test)]
@@ -476,7 +527,10 @@ mod tests {
             ..Default::default()
         };
         let r = Routine {
-            steps: Block::ALL.to_vec(),
+            steps: Block::ALL
+                .into_iter()
+                .filter(|b| !matches!(b, Block::News | Block::Agenda))
+                .collect(),
             speak: false,
             ..Default::default()
         };
@@ -498,5 +552,65 @@ mod tests {
         }
         until(|| !engine.presenting());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn agenda_permission_is_separate_from_general_speech() {
+        let mut prefs = Settings {
+            online: true,
+            ..Default::default()
+        };
+        assert!(speech_settings(Block::News, &prefs).unwrap().online);
+        assert!(!speech_settings(Block::Agenda, &prefs).unwrap().online);
+        prefs.calendar_online = true;
+        assert!(speech_settings(Block::Agenda, &prefs).unwrap().online);
+        prefs.calendar_speak = false;
+        assert!(speech_settings(Block::Agenda, &prefs).is_none());
+        let (e, jobs) = rig();
+        let session = e.session();
+        let b = Book {
+            items: vec![Routine {
+                steps: vec![Block::Clock],
+                ..Default::default()
+            }],
+        };
+        let new_settings = Settings {
+            online: false,
+            ..prefs.clone()
+        };
+        e.set_routines(&b, &new_settings);
+        assert!(session.routine_voice("Jarvis bom dia", &prefs));
+        let job = jobs.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!job.prefs.online);
+        e.control_routine(Action::Stop);
+        until(|| !e.presenting());
+    }
+    #[test]
+    fn preview_expands_news_and_agenda_once_even_on_repeat() {
+        let (e, jobs) = rig();
+        let r = Routine {
+            steps: vec![Block::News, Block::Agenda, Block::Clock],
+            ..Default::default()
+        };
+        e.run_routine(&r, &Settings::default(), true).unwrap();
+        until(|| e.presentation().steps[0].is_some());
+        e.control_routine(Action::Repeat);
+        for i in 0..6 {
+            until(|| e.presentation().index == i && e.presentation().steps[i].is_some());
+            e.control_routine(Action::Next);
+        }
+        until(|| !e.presenting());
+        assert_eq!(
+            e.presentation().blocks,
+            vec![
+                Block::News,
+                Block::News,
+                Block::News,
+                Block::Agenda,
+                Block::Agenda,
+                Block::Clock
+            ]
+        );
+        assert!(jobs.try_recv().is_err());
     }
 }

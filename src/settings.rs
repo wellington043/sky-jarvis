@@ -41,6 +41,8 @@ pub struct Settings {
     pub follow_up: FollowUp,
     pub idle_seconds: u32,
     pub speak_queries: bool,
+    pub calendar_online: bool,
+    pub calendar_speak: bool,
     pub wake: String,
     pub sensitivity: f32,
 }
@@ -60,6 +62,8 @@ impl Default for Settings {
             follow_up: FollowUp::default(),
             idle_seconds: 15,
             speak_queries: true,
+            calendar_online: false,
+            calendar_speak: true,
             wake: "Jarvis".into(),
             sensitivity: 0.009,
         }

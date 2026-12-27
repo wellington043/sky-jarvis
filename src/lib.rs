@@ -10,3 +10,6 @@ pub use sky_jarvis_control as skydive;
 pub mod routines;
 pub mod speech;
 mod turn;
+
+pub mod calendar;
+pub mod news;

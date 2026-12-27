@@ -16,14 +16,14 @@ A interface usa uma implementação própria em Rust e egui inspirada nos [compo
 
 ## Rotinas e protocolo de bom dia
 
-Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje e a cotação do dólar. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
+Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje, o dólar, três manchetes de tecnologia e os compromissos restantes do dia. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
 
 ![Editor de rotinas com frase, tratamento, narração, horário e sequência de blocos](docs/rotinas.png)
 
 1. Em **Consultas**, escolha a cidade para a previsão. Em **Voz**, escolha o serviço de narração.
 2. Em **Rotinas**, edite **Bom dia** ou clique em **Nova**. Informe a frase sem o nome de chamada. Deixe o tratamento vazio para omiti-lo.
 3. Ative os blocos desejados e use as setas para ordenar. Também estão disponíveis a previsão de amanhã, o euro e o bitcoin.
-4. Use **Prévia** para testar os cartões com exemplos, sem rede, microfone ou áudio. **Executar** usa a configuração em edição e consulta os serviços necessários. Se a narração estiver ativa, usa a voz selecionada. Com a Fish Audio, os textos dos blocos, inclusive o tratamento, vão para o serviço e podem consumir créditos.
+4. Use **Prévia** para testar os cartões com exemplos, sem rede, microfone ou áudio. **Executar** usa a configuração em edição e consulta os serviços necessários. Se a narração estiver ativa, usa a voz selecionada. A Fish Audio recebe o texto que narra e pode consumir créditos. A agenda tem uma permissão própria.
 5. Clique em **Salvar** para aplicar à chamada por voz e ao agendamento. Para excluir uma rotina, selecione-a e confirme a exclusão. O editor mantém pelo menos uma rotina.
 
 ![Prévia silenciosa com o cartão de clima e o resumo da sequência](docs/resumo.png)
@@ -33,6 +33,31 @@ Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia
 **Agendar rotina** vem desligado. Ao ativar, selecione os dias de segunda a domingo e o horário local no formato de 24 horas. Mantenha o computador ligado e o painel aberto. A escuta pode ficar pausada. O agendamento não acorda o computador, não recupera horários perdidos e não interrompe outra rotina, treino, teste ou leitura em andamento. O aplicativo registra a data e o minuto de cada disparo para evitar repetição ao reiniciar.
 
 As frases, o tratamento e a programação ficam em `routines.json` na pasta local das preferências. O controle de horários fica em `routine-times.json`. Não publique esses arquivos. O resumo da sessão fica em memória.
+
+### Tecnologia
+
+O bloco **Tecnologia · 3 notícias** consulta os feeds de [Canaltech](https://canaltech.com.br/rss/), [Tecnoblog](https://tecnoblog.net/feed/) e [g1 Tecnologia](https://g1.globo.com/rss/g1/tecnologia/). O Sky Jarvis combina a posição no feed, a hora de publicação e a cobertura em mais de uma fonte. Agrupa títulos parecidos, reduz a repetição de veículos e filtra ofertas. A seleção é automática e pode deixar passar duas abordagens de um mesmo assunto.
+
+Cada cartão traz uma manchete, o veículo, a data e a hora. Use **Abrir notícia na fonte** para abrir o artigo no navegador. Durante a apresentação, **Pular** avança uma notícia. Ao terminar, as setas na coluna **Resumo** permitem percorrer as páginas. A prévia usa exemplos fictícios sem links.
+
+A rotina busca até três destaques das últimas 72 horas. Se uma fonte falhar, as demais continuam disponíveis. Se não houver material recente, o cartão avisa. A seleção completa pode ficar dez minutos na memória.
+
+### Google Agenda
+
+![Configuração da agenda de leitura e da permissão de voz](docs/agenda.png)
+
+1. Abra **Rotinas → Conectar agenda → Abrir Google Agenda**.
+2. Em **Configurações das minhas agendas**, escolha a agenda e entre em **Integrar agenda**. Copie o **Endereço secreto no formato iCal**. Esse endereço dá acesso de leitura à agenda. Mantenha-o privado. Algumas organizações limitam esse recurso. Consulte a [ajuda do Google Agenda](https://support.google.com/calendar/answer/37648?hl=pt-BR).
+3. Cole o endereço no campo protegido do Sky Jarvis. Clique em **Salvar e testar**. A verificação informa a quantidade de compromissos restantes, sem reproduzir áudio. O aplicativo só substitui uma conexão salva depois de validar a nova.
+4. Em **Voltar às rotinas**, confira se **Google Agenda** e **Tecnologia · 3 notícias** estão ativos em **Bom dia**. Rotinas personalizadas salvas antes da 0.5.0 conservam seus blocos. Ative os novos e clique em **Salvar**.
+
+A integração lê uma agenda. O Google fornece um arquivo iCal que pode conter eventos de outras datas e campos adicionais. O Sky Jarvis processa o arquivo em memória e mostra os compromissos restantes no dia local do Windows. Primeiro vêm os próximos horários, depois eventos em andamento e de dia inteiro. O resumo sinaliza sobreposições e considera repetições, cancelamentos e alterações de horário. Uma falha de leitura gera um aviso separado de uma agenda livre.
+
+![Cartão de compromisso com dados de exemplo](docs/compromissos.png)
+
+O endereço é protegido pelo Windows em `calendar.dat`. Em **Gerenciar agenda**, use **Desconectar** para removê-lo. Para invalidar um endereço exposto, redefina-o também no Google. Eventos privados e confidenciais aparecem como **Compromisso privado**. O título, a descrição e os participantes desses eventos ficam fora da narração.
+
+A narração da agenda usa a voz local do Windows por padrão. Para usar a Fish Audio, escolha-a em **Voz** e habilite **Permitir horários e títulos na Fish Audio** nas opções da agenda. Nesse caso, a Fish Audio recebe o texto narrado, incluindo horários e títulos permitidos. O endereço iCal, as notas, os convidados e os campos de localização ficam fora da narração. Para manter apenas os cartões de agenda, desligue **Narrar compromissos**.
 
 ## Consultas diretas
 

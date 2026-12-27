@@ -28,3 +28,8 @@ profile*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+*.ics
+routines.json
+routine-times.json
+preferences.json.*.bak

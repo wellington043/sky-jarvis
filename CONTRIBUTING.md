@@ -47,15 +47,17 @@ cargo test --bin sky-jarvis --release --locked consultas::tests::button_flow -- 
 | `src/permission.rs`, `src/bin/sky-jarvis-access.rs` | Interface de autorização e entrada do auxiliar separado |
 | `src/fish_form.rs`, `src/fish.rs` | Credenciais locais protegidas pelo Windows e cliente da Fish Audio |
 | `src/reader.rs`, `src/speech.rs` | Captura de janela, OCR, síntese e reprodução |
+| `src/news.rs` | Seleção local de manchetes e validação dos links de origem |
+| `src/calendar.rs`, `src/calendar_form.rs` | Leitura iCal, recorrências, proteção do endereço e preferências de narração |
 | `src/routines.rs`, `src/engine/routine.rs` | Comandos, agendamento, prévia, consultas e narração dos blocos |
 | `src/rotinas.rs`, `orb/src/badge.rs` | Editor, apresentação no painel e cartões transparentes do Orb |
 | `src/settings.rs` | Preferências e perfil de voz locais |
 
-Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`. Para abrir Rotinas, use `--routines`. O parâmetro `--routine-preview` abre a prévia local silenciosa da primeira rotina.
+Para testar o acesso manualmente, abra o Skydive e use **Autorizar acesso** quando o botão aparecer. O parâmetro `--request-skydive-access` solicita a mesma confirmação do Windows na abertura do painel, somente se houver diferença de níveis. Nunca use esse parâmetro na automação de testes. Para abrir diretamente a tela de voz sem solicitar acesso, use `--voice-settings`. Para abrir Consultas, use `--queries`. Para abrir Rotinas, use `--routines`. Use `--calendar` para entrar nas configurações de agenda. O parâmetro `--routine-preview` abre a prévia local silenciosa da primeira rotina.
 
 ## Capturas da interface
 
-Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 5 correspondem às páginas na ordem do menu. Rotinas está no índice 4. Defina `SKY_JARVIS_PREVIEW=1` para capturar os cartões de exemplo. O modo de captura desabilita o agendador e o Orb flutuante.
+Para gerar uma imagem apenas do painel, use o recurso opcional de captura com um perfil de teste. Os índices de 0 a 5 correspondem às páginas na ordem do menu. Rotinas está no índice 4. Defina `SKY_JARVIS_PREVIEW=1` para capturar os cartões de exemplo. Acrescente `SKY_JARVIS_AGENDA_DEMO=1` para mostrar a primeira reunião. Use `SKY_JARVIS_CALENDAR=1` sem a prévia para a tela de conexão. O modo de captura desabilita o agendador e o Orb flutuante.
 
 ```powershell
 $env:SKY_JARVIS_PAGE = "0"
@@ -68,6 +70,8 @@ Com o recurso `screenshot`, defina `SKY_JARVIS_SIZE` como `small` ou `large` par
 ## Verificar rotinas
 
 Use `cargo test --workspace --release --locked routine` para testar frases, controles, falhas e bloqueios. O teste `editor_buttons` exercita a interface. Para testar os sete blocos sem reprodução, rode `cargo test --lib --release --locked live_routine_cards -- --ignored` com acesso aos serviços públicos. O teste ignorado `saved_schedule_survives_restart_without_firing_twice` exige que `SKY_JARVIS_HOME` aponte para uma pasta temporária ainda inexistente.
+
+Os testes `calendar::tests` usam eventos fictícios. O teste opcional `news::tests::live_headlines` consulta os três feeds públicos, sem áudio. Para rodá-lo, use `cargo test --lib --release --locked live_headlines -- --ignored`. Nunca use um endereço privado real nas capturas e nos testes automatizados.
 
 ## Antes de enviar uma alteração
 

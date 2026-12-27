@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 pub struct Editor {
     pub book: Book,
+    calendar: crate::calendar_form::Form,
+    list_start: usize,
     slot: usize,
     draft: Routine,
     confirm: bool,
@@ -47,6 +49,8 @@ fn small(ui: &mut Ui, rect: Rect, icon_id: Icon, name: &str) -> bool {
 }
 fn glyph(b: Block) -> Icon {
     match b {
+        Block::News => Icon::List,
+        Block::Agenda => Icon::Clock,
         Block::Greeting => Icon::Wave,
         Block::Clock => Icon::Clock,
         Block::Today | Block::Tomorrow => Icon::Cloud,
@@ -68,6 +72,8 @@ impl Editor {
             .then(Instant::now);
         Self {
             slot: 0,
+            calendar: crate::calendar_form::Form::new(),
+            list_start: 0,
             draft: book.items[0].clone(),
             book,
             confirm: false,
@@ -118,7 +124,9 @@ impl Editor {
             .unwrap_or_else(|| success.into());
     }
     pub fn hint(&self, prefs: &Settings) -> String {
-        if self.showing && !self.active {
+        if self.calendar.visible && !self.showing {
+            "O Google Agenda é consultado em modo de leitura. Cole o endereço apenas no campo protegido.".into()
+        } else if self.showing && !self.active {
             "Clique em um item do resumo para rever o cartão sem repetir a narração.".into()
         } else if self.showing {
             "Use “Pular”, “Repetir” ou “Encerrar resumo” com a escuta local ativa.".into()
@@ -127,7 +135,7 @@ impl Editor {
         } else if !self.draft.speak {
             "Narração desligada. A rotina exibirá apenas os cartões.".into()
         } else if prefs.online {
-            "Ao executar, a Fish Audio recebe o texto dos blocos. A prévia é local e silenciosa."
+            "A narração usa a Fish Audio. A agenda segue a permissão de voz escolhida em Rotinas."
                 .into()
         } else {
             "A prévia usa exemplos. Executar consulta os dados e usa a voz selecionada.".into()
@@ -137,11 +145,12 @@ impl Editor {
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        prefs: &Settings,
+        prefs: &mut Settings,
         engine: &Engine,
         texture: TextureId,
         busy: bool,
     ) {
+        self.calendar.tick();
         if busy {
             if let Some(t) = self.pending.as_mut() {
                 *t = Instant::now();
@@ -157,22 +166,29 @@ impl Editor {
         let view = engine.presentation();
         #[cfg(feature = "screenshot")]
         let view = if std::env::var_os("SKY_JARVIS_PREVIEW").is_some() {
+            let list: Vec<_> = self
+                .draft
+                .steps
+                .iter()
+                .flat_map(|b| sky_jarvis::routines::Item::examples(*b, &self.draft))
+                .collect();
+            let index = if std::env::var_os("SKY_JARVIS_AGENDA_DEMO").is_some() {
+                list.len().saturating_sub(2)
+            } else {
+                list.len().saturating_sub(1).min(4)
+            };
             Presentation {
                 title: self.draft.phrase.clone(),
                 serial: 1,
-                blocks: self.draft.steps.clone(),
+                blocks: list.iter().map(|it| it.block).collect(),
                 preview: true,
-                index: self.draft.steps.len().saturating_sub(1).min(2),
+                index,
                 active: true,
                 note: String::new(),
-                steps: self
-                    .draft
-                    .steps
-                    .iter()
+                steps: list
+                    .into_iter()
                     .enumerate()
-                    .map(|(i, b)| {
-                        (i <= 2).then(|| sky_jarvis::routines::Item::sample(*b, &self.draft))
-                    })
+                    .map(|(i, v)| (i <= index).then_some(v))
                     .collect(),
             }
         } else {
@@ -180,6 +196,7 @@ impl Editor {
         };
         if view.serial != self.seen {
             self.seen = view.serial;
+            self.list_start = 0;
             self.review = None;
             self.showing = true;
         }
@@ -187,6 +204,10 @@ impl Editor {
         self.showing |= view.active;
         if self.showing && !view.steps.is_empty() {
             self.present(ui, area, &view, engine, texture);
+            return;
+        }
+        if self.calendar.visible {
+            self.calendar.show(ui, area, prefs);
             return;
         }
         let (x, y, w) = (area.left(), area.top(), area.width());
@@ -457,17 +478,17 @@ impl Editor {
             ui,
             x + w - 89.,
             y + 34.,
-            format!("{count} de 7 ativos"),
+            format!("{count} de 9 ativos"),
             14.,
             ACCENT,
         );
         let mut blocks = active.clone();
         blocks.extend(Block::ALL.into_iter().filter(|b| !active.contains(b)));
         for (i, b) in blocks.into_iter().enumerate() {
-            let cy = y + 79. + i as f32 * 46.;
+            let cy = y + 67. + i as f32 * 36.;
             let on = i < count;
             if i != 0 {
-                line(ui, x, cy - 23., w);
+                line(ui, x, cy - 18., w);
             }
             if on {
                 ui.painter().circle_filled(pos2(x + 15., cy), 14., PALE);
@@ -485,8 +506,12 @@ impl Editor {
                 let mut enabled = on;
                 toggle(
                     ui,
-                    r(x + 42., cy - 20., w - 42., 40.),
-                    b.title(),
+                    r(x + 42., cy - 17., w - 42., 34.),
+                    if b == Block::News {
+                        "Tecnologia · 3 notícias"
+                    } else {
+                        b.title()
+                    },
                     &mut enabled,
                 );
                 if enabled != on {
@@ -515,15 +540,36 @@ impl Editor {
                 }
             });
         }
-        line(ui, x, y + 381., w);
+        line(ui, x, y + 379., w);
+        let connected = self.calendar.connected;
+        let tint = if connected { GREEN } else { MUTED };
+        ui.painter().circle_filled(pos2(x + 5., y + 413.), 4., tint);
         txt(
             ui,
-            x,
-            y + 414.,
-            "Use as setas para mudar a ordem dos blocos.",
+            x + 18.,
+            y + 413.,
+            if connected {
+                "Agenda conectada"
+            } else {
+                "Sem agenda"
+            },
             14.,
-            MUTED,
+            tint,
         );
+        if button(
+            ui,
+            r(x + w - 202., y + 393., 202., 40.),
+            if connected {
+                "Gerenciar agenda"
+            } else {
+                "Conectar agenda"
+            },
+            Icon::Chevron,
+            PALE,
+            WHITE,
+        ) {
+            self.calendar.visible = true;
+        }
     }
 
     fn present(
@@ -609,24 +655,35 @@ impl Editor {
                 42.,
                 if item.failed { RED } else { WHITE },
             );
-            label(ui, ax, y + 351., width, &item.detail, 18., INK);
-            let stamp = if v.preview {
+            if matches!(item.block, Block::Agenda | Block::News) {
+                let p = ui.painter();
+                let mut size = 18.;
+                let mut g = p.layout(item.detail.clone(), strong(size), INK, width);
+                while g.size().y > 77. && size > 12. {
+                    size -= 1.;
+                    g = p.layout(item.detail.clone(), strong(size), INK, width);
+                }
+                p.galley(pos2(ax, y + 323.), g, INK);
+            } else {
+                label(ui, ax, y + 351., width, &item.detail, 18., INK);
+            }
+            let stamp = if v.preview && !matches!(item.block, Block::Agenda | Block::News) {
                 "Dados de exemplo"
             } else {
                 &item.stamp
             };
-            label(ui, ax, y + 391., width, stamp, 15., MUTED);
+            label(ui, ax, y + 407., width, stamp, 15., MUTED);
         } else if v.active {
             txt(ui, ax, y + 312., "Buscando dados…", 24., INK);
         } else {
             txt(ui, ax, y + 312., "Bloco sem dados", 24., MUTED);
         }
-        let step = (width + 6.) / n as f32;
-        for (i, entry) in v.steps.iter().enumerate() {
+        let step = (width + 6.) / n.min(32) as f32;
+        for (i, entry) in v.steps.iter().skip(index / 32 * 32).take(32).enumerate() {
             ui.painter().rect_filled(
                 r(ax + i as f32 * step, y + 433., step - 6., 5.),
                 3,
-                if i == index && v.active {
+                if i == index % 32 && v.active {
                     ACCENT
                 } else if entry.is_some() {
                     GREEN
@@ -635,24 +692,39 @@ impl Editor {
                 },
             );
         }
-        let note = if !v.note.is_empty() {
-            &v.note
-        } else if !v.active && v.preview {
-            "Prévia concluída com dados de exemplo."
-        } else if v.preview {
-            "Prévia local, sem usar microfone ou créditos."
+        if let Some(link) = current.and_then(|item| item.link.as_ref())
+            && v.note.is_empty()
+        {
+            if button(
+                ui,
+                r(ax, y + 456., width, 38.),
+                "Abrir notícia na fonte",
+                Icon::Chevron,
+                PALE,
+                ACCENT,
+            ) {
+                ui.ctx().open_url(OpenUrl::new_tab(link));
+            }
         } else {
-            "Dados e horários de cada fonte aparecem no cartão."
-        };
-        label(
-            ui,
-            ax,
-            y + 475.,
-            width,
-            note,
-            14.,
-            if v.note.is_empty() { MUTED } else { RED },
-        );
+            let note = if !v.note.is_empty() {
+                &v.note
+            } else if !v.active && v.preview {
+                "Prévia concluída com dados de exemplo."
+            } else if v.preview {
+                "Prévia local, sem usar microfone ou créditos."
+            } else {
+                "Dados e horários de cada fonte aparecem no cartão."
+            };
+            label(
+                ui,
+                ax,
+                y + 475.,
+                width,
+                note,
+                14.,
+                if v.note.is_empty() { MUTED } else { RED },
+            );
+        }
         let bw = (width - 12.) / 2.;
         if v.active {
             if button(
@@ -688,9 +760,54 @@ impl Editor {
                 .find(|i| v.steps[*i].is_some());
         }
         title(ui, right + 25., y + 188., "Resumo", 19., INK);
-        let dy = (365. / n as f32).min(76.);
-        for (i, step) in v.steps.iter().enumerate() {
-            let cy = y + 215. + dy * (0.5 + i as f32);
+        let visible = 6;
+        if v.active || self.review.is_some() {
+            self.list_start = index / visible * visible;
+        }
+        if n > visible {
+            if !v.active
+                && self.list_start > 0
+                && small(
+                    ui,
+                    r(right + b - 174., y + 172., 32., 32.),
+                    Icon::Up,
+                    "Página anterior",
+                )
+            {
+                self.list_start -= visible;
+                self.review = None;
+            }
+            if !v.active
+                && self.list_start + visible < n
+                && small(
+                    ui,
+                    r(right + b - 52., y + 172., 32., 32.),
+                    Icon::Down,
+                    "Próxima página",
+                )
+            {
+                self.list_start += visible;
+                self.review = None;
+            }
+            let from = self.list_start;
+            txt(
+                ui,
+                right + b - 134.,
+                y + 188.,
+                format!("{}–{} de {n}", from + 1, (from + visible).min(n)),
+                14.,
+                MUTED,
+            );
+        }
+        let dy = (365. / n.min(visible) as f32).min(76.);
+        for (i, step) in v
+            .steps
+            .iter()
+            .enumerate()
+            .skip(self.list_start)
+            .take(visible)
+        {
+            let cy = y + 215. + dy * (0.5 + (i - self.list_start) as f32);
             let row = r(right + 13., cy - dy / 2. + 2., b - 26., dy - 4.);
             let mut hot = false;
             if !v.active && step.is_some() {
@@ -718,13 +835,31 @@ impl Editor {
                     21.,
                     if item.failed { RED } else { ACCENT },
                 );
-                txt(ui, right + 64., cy - 10., item.block.title(), 14., MUTED);
+                let multi = matches!(item.block, Block::News | Block::Agenda);
+                txt(
+                    ui,
+                    right + 64.,
+                    cy - 10.,
+                    if multi {
+                        item.value.as_str()
+                    } else {
+                        item.block.title()
+                    },
+                    14.,
+                    MUTED,
+                );
+                let content = if multi { &item.detail } else { &item.value };
+                let short = if content.chars().count() > 33 {
+                    format!("{}…", content.chars().take(32).collect::<String>())
+                } else {
+                    content.clone()
+                };
                 label(
                     ui,
                     right + 64.,
                     cy + 10.,
                     b - 92.,
-                    &item.value,
+                    &short,
                     17.,
                     if item.failed { RED } else { INK },
                 );
@@ -757,14 +892,14 @@ mod tests {
     #[test]
     fn editor_buttons_reorder_toggle_and_preview() {
         let engine = Engine::default();
-        let prefs = Settings::default();
+        let mut prefs = Settings::default();
         let mut editor = Editor::new(&engine, &prefs);
         editor.book = Book::default();
         editor.load_error = false;
         editor.select(0);
         let ctx = Context::default();
         theme(&ctx);
-        let click = |panel: &mut Editor, x: f32, y: f32| {
+        let mut click = |panel: &mut Editor, x: f32, y: f32| {
             let pos = pos2(x, y);
             for events in [
                 vec![],
@@ -793,7 +928,7 @@ mod tests {
                             panel.show(
                                 ui,
                                 r(20., 0., 928., 610.),
-                                &prefs,
+                                &mut prefs,
                                 &engine,
                                 TextureId::default(),
                                 false,
@@ -803,10 +938,10 @@ mod tests {
                 );
             }
         };
-        click(&mut editor, 835., 228.);
+        click(&mut editor, 835., 216.);
         assert_eq!(&editor.draft.steps[..2], &[Block::Clock, Block::Greeting]);
-        assert_eq!(editor.draft.steps.len(), 4);
-        click(&mut editor, 899., 458.);
+        assert_eq!(editor.draft.steps.len(), 6);
+        click(&mut editor, 899., 468.);
         assert_eq!(editor.draft.steps.last(), Some(&Block::Euro));
         click(&mut editor, 421., 362.);
         assert!(editor.draft.scheduled);
