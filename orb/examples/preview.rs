@@ -1,5 +1,5 @@
 //! Render synthetic sound envelopes with exactly the same mesh as the desktop Orb.
-use sky_orb::mesh::{Canvas, Pulse};
+use sky_orb::mesh::{Canvas, Motion};
 use std::{fs::File, io::BufWriter, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,6 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let backdrop = std::env::args().any(|s| s == "--backdrop");
     let mut scene = Canvas::new(n);
+    let mut motion = Motion::default();
+    let mut prev = 0_f32;
     let mut animation = if animated {
         let mut enc = gif::Encoder::new(
             BufWriter::new(File::create(folder.join("orb.gif"))?),
@@ -44,17 +46,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             [0., 1.13, 3.95, 5.22][f]
         };
-        let pulse = if turn && t % 30. >= 6. {
-            Pulse::default()
-        } else {
-            Pulse::demo(t)
-        };
-        let data = scene.draw(
-            t * std::f32::consts::TAU / if turn { 20. } else { 6. },
-            pulse,
-            sky_orb::mesh::DEFAULT_TRANSPARENCY,
-            t as f64,
-        );
+        // Synthetic syllables exist only in this offline rendering example.
+        let steps = ((t - prev) / 0.02).ceil().max(1.) as usize;
+        let dt = (t - prev) / steps as f32;
+        for _ in 0..steps {
+            prev += dt;
+            let gap = |at: f32| (-((prev % 6. - at) * 9.).powi(2)).exp();
+            let peak = if turn && prev % 30. >= 6. {
+                0.
+            } else {
+                0.30 * (gap(1.15) + gap(1.41) + gap(2.2) + gap(3.95) + gap(4.31) + gap(4.46))
+            };
+            motion.tick(dt, peak, true);
+        }
+        prev = t;
+        let data = scene.frame(motion, sky_orb::mesh::DEFAULT_TRANSPARENCY);
         for (idx, (px, output)) in data
             .as_chunks::<4>()
             .0

@@ -658,41 +658,78 @@ pub fn field(ui: &mut Ui, rect: Rect, edit: TextEdit<'_>) -> Response {
     focus_ring(ui, rect, 14., &response);
     response
 }
-pub fn orb(ui: &Ui, texture: TextureId, c: Pos2, diameter: f32, level: f32, live: bool) {
-    let p = ui.painter();
-    let time = if live {
-        ui.input(|i| i.time) as f32
-    } else {
-        0.
-    };
-    let radius = diameter * 0.5 * (1. + level * 0.042);
-    let size = Vec2::splat(radius * 2.56);
-    let mut mesh = Mesh::with_texture(texture);
-    mesh.add_rect_with_uv(Rect::from_center_size(c, size), r(0., 0., 1., 1.), WHITE);
-    mesh.rotate(emath::Rot2::from_angle(0.23 * (time * 1.9).sin()), c);
-    p.add(Shape::mesh(mesh));
-    let k = radius / 80.;
-    for (i, base) in [3., 8., 14., 9., 22., 32., 15., 24., 17., 9., 5.]
-        .iter()
-        .enumerate()
-    {
-        let x = c.x + (i as f32 - 5.) * 7.3 * k;
-        let envelope = 0.5 + 0.5 * (time * 6.8 + i as f32 * 1.5).cos();
-        let h = k
-            * base
-            * (1.
-                + if live {
-                    0.14 * (envelope - 0.5) + level * envelope * 0.85
-                } else {
-                    0.
-                });
-        for (width, a) in [(14., 16), (8., 32), (4.3, 255)] {
-            p.rect_filled(
-                Rect::from_center_size(pos2(x, c.y), vec2(width * k, 2. * h + width * k)),
-                9,
-                Color32::from_white_alpha(a),
+/// Keep one reusable surface for the visible panel view. The tray-sized
+/// routine indicator and the larger home view share the same motion.
+#[derive(Default)]
+pub struct VoiceOrb {
+    mesh: Option<(usize, sky_orb::mesh::Canvas)>,
+    texture: Option<TextureHandle>,
+    motion: sky_orb::mesh::Motion,
+    last: Option<std::time::Instant>,
+}
+impl VoiceOrb {
+    pub fn draw(&mut self, ui: &Ui, center: Pos2, diameter: f32) {
+        if ui.input(|i| i.viewport().minimized == Some(true)) {
+            return;
+        }
+        let size = diameter * 1.32;
+        let n = (size * ui.ctx().pixels_per_point())
+            .round()
+            .clamp(128., 288.) as usize;
+        let now = std::time::Instant::now();
+        let peak = sky_orb::speech_level();
+        let dt = self
+            .last
+            .map_or(0., |stamp| now.duration_since(stamp).as_secs_f32());
+        let interval = if peak > 0. || self.motion.tail > 0.018 {
+            0.030
+        } else {
+            0.057
+        };
+        if self.mesh.as_ref().is_none_or(|(old, _)| *old != n) {
+            self.mesh = Some((n, sky_orb::mesh::Canvas::new(n)));
+            self.last = None;
+        }
+        if self.last.is_none() || dt >= interval {
+            if dt > 0.75 {
+                self.motion = sky_orb::mesh::Motion::default();
+            }
+            self.motion.tick(dt, peak, true);
+            let raw = self
+                .mesh
+                .as_mut()
+                .unwrap()
+                .1
+                .frame(self.motion, sky_orb::mesh::DEFAULT_TRANSPARENCY);
+            let pixels = raw
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&[b, g, r, a]| Color32::from_rgba_premultiplied(r, g, b, a))
+                .collect();
+            let image = ColorImage::new([n, n], pixels);
+            if let Some(texture) = self.texture.as_mut() {
+                texture.set(image, TextureOptions::LINEAR);
+            } else {
+                self.texture = Some(ui.ctx().load_texture(
+                    "voice-orb",
+                    image,
+                    TextureOptions::LINEAR,
+                ));
+            }
+            self.last = Some(now);
+        }
+        if let Some(texture) = &self.texture {
+            ui.painter().image(
+                texture.id(),
+                Rect::from_center_size(center, Vec2::splat(size)),
+                r(0., 0., 1., 1.),
+                WHITE,
             );
         }
+        let remaining = interval - self.last.map_or(0., |stamp| stamp.elapsed().as_secs_f32());
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32(remaining.max(0.001)));
     }
 }
 

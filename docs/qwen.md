@@ -1,6 +1,6 @@
 # Voz local do Sky Jarvis
 
-O painel e o processo de voz são escritos em Rust. O processo carrega uma biblioteca opcional de inferência em C++ com GGML. A saída é PCM mono de 24 kHz. As três referências são sintéticas e foram desenhadas para o projeto a partir de descrições de voz. Nenhum áudio de usuário ou de um serviço de síntese entrou na criação desses perfis.
+O painel e o processo de voz são escritos em Rust. O processo carrega uma biblioteca opcional de inferência em C++ com GGML. A saída é PCM mono de 24 kHz. Os três timbres do repositório (Clássico, Grave e Direto) foram gerados a partir de descrições de voz. O instalador também pode incluir um timbre Jarvis separado.
 
 ## Arquivos
 
@@ -15,6 +15,33 @@ O aplicativo baixa os dois arquivos abaixo apenas por solicitação do usuário.
 
 - `qwen-talker-1.7b-base-Q8_0.gguf`
 - `qwen-tokenizer-12hz-BF16.gguf`
+
+## Timbre opcional do instalador
+
+No [instalador 0.7.1 para Windows x64](https://github.com/wellington043/sky-jarvis/releases/tag/v0.7.1), selecione **Incluir o timbre Jarvis**. Na aba **Voz**, selecione **Jarvis Offline → Jarvis** e baixe o modelo uma vez. O programa lê `jarvis.sjvoice` ao lado do executável e funciona sem chave da Fish Audio. O timbre usa uma referência gerada com a Fish Audio. O arquivo de voz fica fora da árvore de código-fonte e da licença MIT do código.
+
+Se um perfil pessoal já estiver instalado, a instalação preserva o arquivo protegido e o timbre selecionado. O painel agrupa perfis idênticos. Se o timbre escolhido ficar indisponível, restaure-o ou escolha outro.
+
+## Perfil pessoal
+
+Para usar uma referência própria já codificada pelo Qwen3-TTS Base, feche o painel e execute o comando a partir da pasta do aplicativo, na conta do Windows que usará a voz. A importação substitui o perfil pessoal anterior dessa conta.
+
+```powershell
+.\sky-jarvis-voice.exe --install-profile "C:\Caminho\Do\Perfil"
+```
+
+A pasta precisa conter os quatro arquivos abaixo.
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| `jarvis.spk` | Vetor com 2048 valores float32 em little-endian |
+| `jarvis.rvq` | De 13 a 150 quadros de 80 ms, com 22 bytes por quadro |
+| `jarvis.txt` | Transcrição da amostra em uma linha de texto UTF-8 |
+| `parametros.json` | Objeto JSON com `seed` inteiro sem sinal de 32 bits, `temp` e `sub_temp` entre 0,1 e 1,5 |
+
+O importador valida os arquivos e grava `personal-voice.dat` na pasta de dados do Sky Jarvis, protegido pela DPAPI do usuário atual. Os originais continuam na pasta de origem. Guarde-os fora do repositório e da pasta de distribuição. A instalação funciona sem o áudio original e sem acesso à Fish Audio.
+
+Ao reabrir, selecione **Voz → Jarvis Offline → Pessoal** e clique em **Ouvir exemplo**. Se a referência for idêntica à do instalador, escolha **Jarvis**.
 
 ## Compilar para Windows x64
 
@@ -38,6 +65,25 @@ O pacote local foi compilado com LLVM-MinGW e o runtime C++ estático (`-DCMAKE_
 
 Distribua a DLL com `sky-jarvis-voice.exe` e o painel na mesma pasta. Inclua os avisos e licenças das bibliotecas. Os pesos são instalados separadamente.
 
+## Gerar o instalador
+
+Prepare uma pasta limpa com `Sky Jarvis.exe`, os dois auxiliares, as DLLs e os avisos em `notices`. Consulte a lista de arquivos em `installer/SkyJarvis.iss`. Na raiz do projeto, execute o compilador do Inno Setup 6 com o caminho absoluto da pasta.
+
+```powershell
+$pacote = (Resolve-Path '.\dist\Sky Jarvis').Path
+ISCC.exe "/DPayloadDir=$pacote" /DAppVersion=0.7.1 .\installer\SkyJarvis.iss
+```
+
+Para incluir um timbre autorizado para distribuição, use uma pasta de origem com os quatro arquivos descritos em **Perfil pessoal**. O comando abaixo lê apenas essa pasta e cria `jarvis.sjvoice` na pasta de destino. O arquivo contém os dados reutilizáveis da voz em formato aberto. Quem tiver o instalador poderá extraí-los mesmo sem selecionar o timbre. Mantenha as referências e o pacote fora do Git.
+
+```powershell
+& "$pacote\sky-jarvis-voice.exe" --package-profile 'C:\Caminho\Da\Referencia' $pacote
+if ($LASTEXITCODE) { throw 'Falha ao criar o pacote de voz' }
+ISCC.exe "/DPayloadDir=$pacote" /DAppVersion=0.7.1 /DWithJarvis .\installer\SkyJarvis.iss
+```
+
+O empacotador recusa sobrescrever uma voz existente. Use uma pasta de destino nova para outra referência. A compilação sem `/DWithJarvis` exclui o timbre opcional mesmo se o arquivo estiver presente.
+
 ## Testar sem tocar áudio
 
 Após baixar os pesos em **Voz → Jarvis Offline**, rode os comandos abaixo com o diretório de modelos configurado para a instalação testada. A suíte comum não exige GPU.
@@ -45,6 +91,7 @@ Após baixar os pesos em **Voz → Jarvis Offline**, rode os comandos abaixo com
 ```powershell
 cargo test --workspace --locked --release
 cargo test --release --locked --lib -- qwen::tests::offline_timbres_stream_without_speakers --exact --ignored --nocapture
+cargo test --release --locked --lib -- qwen::tests::startup_preload_reuses_the_process_and_does_not_leak_audio --exact --ignored --nocapture
 ```
 
-O segundo comando executa os três timbres com frases fictícias, verifica os blocos PCM e a liberação do processo. As medições indicam a chegada das primeiras amostras ao aplicativo. A saída do dispositivo de áudio pode acrescentar latência.
+O segundo comando executa os três timbres com frases fictícias, verifica os blocos PCM e a liberação do processo. O terceiro mede o carregamento em segundo plano e o início da primeira frase com o mesmo processo. Ele usa o perfil pessoal quando disponível. As medições indicam a chegada das primeiras amostras ao aplicativo. A saída do dispositivo de áudio pode acrescentar latência.

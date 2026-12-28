@@ -3,7 +3,7 @@ use crate::paint::*;
 use eframe::egui::*;
 use sky_jarvis::{qwen, settings::Settings};
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicU32, Ordering},
     mpsc::{self, Receiver, TryRecvError},
 };
@@ -25,8 +25,72 @@ pub fn provider(ui: &mut Ui, a: f32, top: f32, prefs: &mut Settings) {
     prefs.qwen = source == 2;
 }
 
+pub fn status(keep_warm: bool, state: qwen::LoadState) -> &'static str {
+    use qwen::LoadState::*;
+    match state {
+        Loading => "Carregando o modelo neste PC. Você já pode usar o painel.",
+        Failed => "Não foi possível preparar a voz. Clique em Ouvir exemplo para tentar novamente.",
+        Ready if keep_warm => "Jarvis Offline pronto. O modelo está na memória.",
+        Idle if keep_warm => "O modelo é carregado em segundo plano ao abrir o Sky Jarvis.",
+        _ => {
+            "O modelo será carregado a cada leitura. Ative Manter na memória para antecipar o carregamento."
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Profiles {
+    personal: bool,
+    bundled: bool,
+    identical: bool,
+}
+impl Profiles {
+    fn detect() -> Self {
+        let personal = qwen::personal::load().ok();
+        let bundled = qwen::personal::bundled().ok();
+        Self {
+            personal: personal.is_some(),
+            bundled: bundled.is_some(),
+            identical: personal.is_some() && personal == bundled,
+        }
+    }
+    fn available(self, index: usize) -> bool {
+        match index {
+            qwen::PERSONAL => self.personal,
+            qwen::JARVIS => self.bundled,
+            _ => index < qwen::TIMBRES.len(),
+        }
+    }
+}
+
+fn timbres(ui: &mut Ui, rect: Rect, selected: &mut usize, profiles: Profiles) {
+    let mut options = vec![
+        (qwen::TIMBRES[0], Icon::Sound),
+        (qwen::TIMBRES[1], Icon::Wave),
+        (qwen::TIMBRES[2], Icon::Play),
+    ];
+    let mut ids = vec![0, 1, 2];
+    if profiles.bundled || *selected == qwen::JARVIS {
+        options.push(("Jarvis", Icon::Shield));
+        // Retain the saved Windows profile if it is the same voice as the package.
+        ids.push(if profiles.identical && *selected == qwen::PERSONAL {
+            qwen::PERSONAL
+        } else {
+            qwen::JARVIS
+        });
+    }
+    if !profiles.identical && (profiles.personal || *selected == qwen::PERSONAL) {
+        options.push(("Pessoal", Icon::Sound));
+        ids.push(qwen::PERSONAL);
+    }
+    let mut slot = ids.iter().position(|i| i == selected).unwrap_or(0);
+    tabs(ui, "qwen-timbre", rect, &options, &mut slot);
+    *selected = ids[slot];
+}
+
 #[derive(Default)]
 pub struct Form {
+    profiles: OnceLock<Profiles>,
     task: Option<Receiver<Result<(), String>>>,
     progress: Arc<AtomicU32>,
 }
@@ -57,32 +121,53 @@ impl Form {
     }
     pub fn draw(&mut self, ui: &mut Ui, a: f32, w: f32, top: f32, prefs: &mut Settings) -> bool {
         let width = w - 56.;
-        let ready = qwen::installed() && qwen::available();
+        let available = qwen::available();
+        let ready = qwen::installed() && available;
         let installing = self.downloading();
         title(ui, a, top + 265., "Qwen3-TTS 1.7B", 17., INK);
-        if ready && !installing {
+        if available && !installing {
+            let profiles = *self.profiles.get_or_init(Profiles::detect);
+            let extras = profiles.personal || profiles.bundled || prefs.timbre >= qwen::PERSONAL;
+            let span = if extras { 530. } else { 436. };
+            timbres(ui, r(a, top + 287., span, 46.), &mut prefs.timbre, profiles);
+            let missing = !profiles.available(prefs.timbre);
+            let info = if missing {
+                "Timbre ausente. Reinstale a voz ou escolha outro."
+            } else if !ready {
+                "Escolha o timbre e baixe o modelo uma vez   ·   2,44 GB   ·   Hugging Face"
+            } else if prefs.timbre == qwen::PERSONAL && !profiles.identical {
+                "Perfil pessoal   ·   24 kHz   ·   Local"
+            } else if prefs.timbre >= qwen::PERSONAL {
+                "Jarvis   ·   Português do Brasil   ·   24 kHz   ·   Local"
+            } else {
+                "Português   ·   24 kHz   ·   Local"
+            };
             txt(
                 ui,
                 a + 170.,
                 top + 265.,
-                "Português   ·   24 kHz   ·   Local",
+                info,
                 14.,
-                MUTED,
+                if missing { RED } else { MUTED },
             );
-            tabs(
-                ui,
-                "qwen-timbre",
-                r(a, top + 287., 436., 46.),
-                &[
-                    (qwen::TIMBRES[0], Icon::Sound),
-                    (qwen::TIMBRES[1], Icon::Wave),
-                    (qwen::TIMBRES[2], Icon::Play),
-                ],
-                &mut prefs.timbre,
-            );
+            if !ready {
+                if !missing
+                    && button(
+                        ui,
+                        r(a + width - 202., top + 287., 202., 46.),
+                        "Baixar modelo",
+                        Icon::Download,
+                        ACCENT,
+                        WHITE,
+                    )
+                {
+                    self.install();
+                }
+                return false;
+            }
             toggle(
                 ui,
-                r(a + 465., top + 290., width - 465., 40.),
+                r(a + span + 29., top + 290., width - span - 29., 40.),
                 "Manter na memória",
                 &mut prefs.keep_warm,
             );
@@ -96,7 +181,8 @@ impl Form {
             ) {
                 self.install();
             }
-        } else if !qwen::available() {
+            return !missing && !self.downloading();
+        } else if !available {
             txt(
                 ui,
                 a,
@@ -105,7 +191,7 @@ impl Form {
                 15.,
                 RED,
             );
-        } else if installing {
+        } else {
             let p = self.progress.load(Ordering::Relaxed);
             let label = if p == 100 || p == 0 {
                 "Verificando arquivos…".into()
@@ -117,41 +203,74 @@ impl Form {
                 .rect_filled(r(a, top + 329., width, 5.), 3., LINE);
             ui.painter()
                 .rect_filled(r(a, top + 329., width * p as f32 / 100., 5.), 3., ACCENT);
-        } else {
-            txt(
-                ui,
-                a + 170.,
-                top + 265.,
-                "2,44 GB   ·   Hugging Face",
-                14.,
-                MUTED,
-            );
-            txt(
-                ui,
-                a,
-                top + 310.,
-                "Instale uma vez para narrar sem internet ou chave de API.",
-                15.,
-                MUTED,
-            );
-            if button(
-                ui,
-                r(a + width - 202., top + 287., 202., 46.),
-                "Baixar modelo",
-                Icon::Download,
-                ACCENT,
-                WHITE,
-            ) {
-                self.install();
-            }
         }
-        ready && !self.downloading()
+        false
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_distinguishes_loading_ready_and_retry() {
+        use qwen::LoadState::*;
+        assert!(status(true, Loading).contains("Carregando"));
+        assert!(status(true, Ready).contains("pronto"));
+        assert!(status(false, Idle).contains("a cada leitura"));
+        assert!(status(true, Failed).contains("Ouvir exemplo"));
+    }
+
+    #[test]
+    fn optional_timbres_keep_stable_ids_on_clean_and_existing_installs() {
+        for (personal, bundled, identical, initial, expected) in [
+            (false, false, false, 0, 2),
+            (true, false, false, 0, qwen::PERSONAL),
+            (false, true, false, 0, qwen::JARVIS),
+            (true, true, true, qwen::PERSONAL, qwen::PERSONAL),
+            (true, true, false, 0, qwen::PERSONAL),
+        ] {
+            let profiles = Profiles {
+                personal,
+                bundled,
+                identical,
+            };
+            let ctx = Context::default();
+            theme(&ctx);
+            let mut selected = initial;
+            let pos = pos2(472., 36.);
+            for events in [
+                vec![],
+                vec![Event::PointerMoved(pos)],
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ] {
+                let _ = ctx.run(
+                    RawInput {
+                        screen_rect: Some(r(0., 0., 960., 680.)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            timbres(ui, r(12., 12., 530., 46.), &mut selected, profiles);
+                        });
+                    },
+                );
+            }
+            assert_eq!(selected, expected);
+        }
+    }
+
     #[test]
     fn switching_tabs_is_exclusive_and_remembers_windows_voice() {
         let ctx = Context::default();

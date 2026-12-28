@@ -51,7 +51,6 @@ impl Report {
         let mut anchors = vec![];
         let mut weights = vec![];
         let mut reusable = true;
-        let mut news = 0;
         for (index, item) in items.iter().enumerate() {
             if !prefs.online || item.failed || item.speech.trim().is_empty() {
                 continue;
@@ -74,18 +73,6 @@ impl Report {
                     speech.strip_prefix("Euro ").unwrap_or(speech)
                 ),
                 Block::Bitcoin => format!("Em criptomoedas, {speech}"),
-                Block::News => {
-                    news += 1;
-                    let intro = match news {
-                        1 => "Agora, as notícias de tecnologia.",
-                        2 => "Em outra notícia,",
-                        _ => "E para fechar as notícias,",
-                    };
-                    format!(
-                        "{intro} {}",
-                        speech.strip_prefix("Em tecnologia, ").unwrap_or(speech)
-                    )
-                }
                 Block::Agenda
                     if !speech.starts_with("Na sua agenda.") && !speech.starts_with("Você não") =>
                 {
@@ -687,9 +674,12 @@ mod tests {
             card(Block::Clock, "Hoje é sexta-feira."),
             card(Block::Today, "Em uma cidade, agora faz 19 graus."),
             card(Block::Dollar, "Dólar a 5,44 reais."),
-            card(Block::News, "Em tecnologia, segundo o jornal, notícia um."),
-            card(Block::News, "segundo o portal, notícia dois."),
-            card(Block::News, "segundo o jornal, notícia três."),
+            card(
+                Block::News,
+                "Agora, as notícias do g1 Tecnologia. Notícia um.",
+            ),
+            card(Block::News, "Em outra notícia, notícia dois."),
+            card(Block::News, "E para fechar, notícia três."),
             card(Block::Agenda, "Na sua agenda. Às nove, encontro."),
         ];
         let (script, report) = Report::compose(
@@ -716,6 +706,8 @@ mod tests {
                 .all(Option::is_none)
         );
         assert!(script.ends_with("Resumo concluído."));
+        assert_eq!(script.matches("g1 Tecnologia").count(), 1);
+        assert_eq!(script.matches("Agora, as notícias").count(), 1);
         assert_eq!(script.matches("notícia três").count(), 1);
         for (i, lead) in [
             "Hoje é",

@@ -147,7 +147,7 @@ impl Editor {
         area: Rect,
         prefs: &mut Settings,
         engine: &Engine,
-        texture: TextureId,
+        orb: &mut VoiceOrb,
         busy: bool,
     ) {
         self.calendar.tick();
@@ -203,7 +203,7 @@ impl Editor {
         self.active = view.active;
         self.showing |= view.active;
         if self.showing && !view.steps.is_empty() {
-            self.present(ui, area, &view, engine, texture);
+            self.present(ui, area, &view, engine, orb);
             return;
         }
         if self.calendar.visible {
@@ -509,11 +509,7 @@ impl Editor {
                 toggle(
                     ui,
                     r(x + 42., cy - 17., w - 42., 34.),
-                    if b == Block::News {
-                        "Tecnologia · 3 notícias"
-                    } else {
-                        b.title()
-                    },
+                    b.title(),
                     &mut enabled,
                 );
                 if enabled != on {
@@ -580,7 +576,7 @@ impl Editor {
         area: Rect,
         v: &Presentation,
         engine: &Engine,
-        texture: TextureId,
+        orb: &mut VoiceOrb,
     ) {
         let (x, y, w) = (area.left(), area.top(), area.width());
         let n = v.steps.len();
@@ -639,14 +635,7 @@ impl Editor {
             "Resumo finalizado".into()
         };
         label(ui, ax, y + 196., width - 86., &kicker, 17., ACCENT);
-        orb(
-            ui,
-            texture,
-            pos2(x + a - 68., y + 218.),
-            86.,
-            engine.level(),
-            v.active,
-        );
+        orb.draw(ui, pos2(x + a - 68., y + 218.), 86.);
         if let Some(item) = current {
             label(
                 ui,
@@ -934,7 +923,7 @@ mod tests {
                                 r(20., 0., 928., 610.),
                                 &mut prefs,
                                 &engine,
-                                TextureId::default(),
+                                &mut VoiceOrb::default(),
                                 false,
                             )
                         });

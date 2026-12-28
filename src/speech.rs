@@ -98,6 +98,31 @@ fn parse_wav(wav: &[u8]) -> Result<(Vec<f32>, u32)> {
 }
 
 pub(crate) type Queue = Arc<Mutex<VecDeque<f32>>>;
+// Measure only the mono speech actually submitted to the device. Audio
+// waiting in the queue (including network buffering) is not yet audible.
+fn render_speech<T: SizedSample + FromSample<f32>>(
+    dst: &mut [T],
+    data: &mut VecDeque<f32>,
+    channels: usize,
+    ratio: f64,
+    phase: &mut f64,
+    gain: f32,
+) -> f32 {
+    let mut peak = 0.0_f32;
+    for frame in dst.chunks_exact_mut(channels) {
+        let a = data.front().copied().unwrap_or_default();
+        let b = data.get(1).copied().unwrap_or(a);
+        let sample = (a + (b - a) * *phase as f32) * gain;
+        frame.fill(T::from_sample(sample));
+        peak = peak.max(sample.abs());
+        *phase += ratio;
+        while *phase >= 1. {
+            data.pop_front();
+            *phase -= 1.;
+        }
+    }
+    peak
+}
 fn output<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     cfg: &cpal::StreamConfig,
@@ -112,17 +137,15 @@ fn output<T: SizedSample + FromSample<f32>>(
     Ok(dev.build_output_stream(
         cfg,
         move |dst: &mut [T], _| {
-            let mut data = queue.lock().unwrap();
-            for frame in dst.chunks_exact_mut(channels) {
-                let a = data.front().copied().unwrap_or_default();
-                let b = data.get(1).copied().unwrap_or(a);
-                frame.fill(T::from_sample((a + (b - a) * phase as f32) * gain));
-                phase += ratio;
-                while phase >= 1. {
-                    data.pop_front();
-                    phase -= 1.;
-                }
-            }
+            let peak = render_speech(
+                dst,
+                &mut queue.lock().unwrap(),
+                channels,
+                ratio,
+                &mut phase,
+                gain,
+            );
+            sky_orb::speech_output(peak);
         },
         move |_| failed.store(true, Ordering::Release),
         None,
@@ -310,6 +333,26 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orb_follows_only_played_frames_after_resampling_and_volume() {
+        let mut stereo = [0f32; 4];
+        let mut queue = VecDeque::from([0., 0., -0.8, 0.]);
+        let mut phase = 0.;
+        let mut play = |gain| render_speech(&mut stereo, &mut queue, 2, 0.5, &mut phase, gain);
+        assert_eq!(play(0.5), 0.); // A loud sample is still queued.
+        assert_eq!(play(0.5), 0.2);
+        assert_eq!(play(0.5), 0.4);
+        assert_eq!(play(0.5), 0.);
+        assert_eq!(play(0.5), 0.); // Empty stream.
+        assert_eq!(stereo, [0.; 4]);
+        queue.push_back(1.);
+        assert_eq!(
+            render_speech(&mut stereo, &mut queue, 2, 1., &mut phase, 0.),
+            0.
+        );
+        assert_eq!(stereo, [0.; 4]);
+    }
     use crate::fish::Packet;
     use std::{cell::RefCell, sync::mpsc};
 

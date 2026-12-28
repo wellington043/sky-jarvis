@@ -93,7 +93,9 @@ impl Settings {
         s.rate = s.rate.clamp(0.75, 1.5);
         s.volume = s.volume.min(100);
         s.online &= !s.qwen;
-        s.timbre = s.timbre.min(2);
+        if s.timbre > crate::qwen::JARVIS {
+            s.timbre = 0;
+        }
         s.city = s.city.filter(|c| c.valid());
         s.idle_seconds = s.idle_seconds.clamp(5, 90);
         if !valid_name(&s.wake) {

@@ -42,7 +42,7 @@ impl Block {
             Self::Dollar => "Dólar",
             Self::Euro => "Euro",
             Self::Bitcoin => "Bitcoin",
-            Self::News => "Tecnologia",
+            Self::News => "g1 Tecnologia",
             Self::Agenda => "Google Agenda",
         }
     }

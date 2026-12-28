@@ -2,7 +2,7 @@
 //! cancellation do not bring down the panel or its local wake listener.
 use anyhow::{Context, Result, ensure};
 use libloading::os::windows::Library;
-use sky_jarvis::qwen::{CODEC, TALKER, check_models, directory};
+use sky_jarvis::qwen::{CODEC, PERSONAL, TALKER, check_models, directory, personal};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     io::{self, BufRead, Write},
@@ -63,13 +63,13 @@ struct Audio {
 }
 
 struct Profile {
-    transcript: &'static CStr,
+    transcript: CString,
+    sampling: Option<personal::Sampling>,
     embedding: Vec<f32>,
     codes: Vec<i32>,
 }
 impl Profile {
-    // Only the generated profiles compiled into this binary can be selected.
-    fn load(text: &'static CStr, speaker: &[u8; 8192], packed: &[u8]) -> Self {
+    fn load(text: &CStr, speaker: &[u8], packed: &[u8]) -> Self {
         let embedding = speaker
             .as_chunks::<4>()
             .0
@@ -90,13 +90,14 @@ impl Profile {
             }
         }
         Self {
-            transcript: text,
+            transcript: text.to_owned(),
+            sampling: None,
             embedding,
             codes,
         }
     }
 }
-fn profiles() -> [Profile; 3] {
+fn profiles() -> [Profile; PERSONAL] {
     [
 Profile::load(c"Bom dia, senhor. Já organizei sua agenda e verifiquei a previsão do tempo. Tudo pronto para começar.",include_bytes!("../../voices/classic.spk"),include_bytes!("../../voices/classic.rvq")),
 Profile::load(c"Bom dia, senhor. Já verifiquei seus compromissos. Está tudo sob controle, como de costume.",include_bytes!("../../voices/deep.spk"),include_bytes!("../../voices/deep.rvq")),
@@ -121,6 +122,20 @@ unsafe extern "C" fn audio(samples: *const f32, n: i32, _data: *mut c_void) -> b
 }
 
 fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if let Some(action) = args.next() {
+        let dir = args.next().context("Informe a pasta do perfil.")?;
+        if action == "--package-profile" {
+            let output = args.next().context("Informe a pasta de destino.")?;
+            ensure!(args.next().is_none(), "Comando inválido.");
+            return personal::package(dir.as_ref(), output.as_ref());
+        }
+        ensure!(
+            action == "--install-profile" && args.next().is_none(),
+            "Comando inválido."
+        );
+        return personal::install(std::path::Path::new(&dir));
+    }
     let dir = directory();
     check_models(&dir)?;
     let path = |name: &str| -> Result<CString> {
@@ -167,15 +182,30 @@ fn main() -> Result<()> {
                 }
                 ensure!(line.len() <= 4096, "Trecho muito extenso.");
                 let (index, s): (usize, String) = serde_json::from_str(&line)?;
-                let profile = voices.get(index).context("Timbre indisponível.")?;
+                let mut custom;
+                let profile = if index >= PERSONAL {
+                    let data = personal::for_timbre(index)?;
+                    let transcript = CString::new(data.transcript)?;
+                    custom = Profile::load(&transcript, &data.speaker, &data.codes);
+                    custom.sampling = Some(data.sampling);
+                    &custom
+                } else {
+                    voices.get(index).context("Timbre indisponível.")?
+                };
                 let text = CString::new(s)?;
                 let mut p: Params = std::mem::zeroed();
                 params(&mut p);
                 p.text = text.as_ptr();
                 p.lang = c"portuguese".as_ptr();
-                p.seed = 794;
                 p.limit = 525;
-                p.temperature = 0.72;
+                if let Some(s) = &profile.sampling {
+                    p.seed = i64::from(s.seed);
+                    p.temperature = s.temp;
+                    p.sub_temp = s.sub_temp;
+                } else {
+                    p.seed = 794;
+                    p.temperature = 0.72;
+                }
                 p.transcript = profile.transcript.as_ptr();
                 p.embedding = profile.embedding.as_ptr();
                 p.dim = profile.embedding.len() as i32;

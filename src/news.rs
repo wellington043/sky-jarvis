@@ -1,10 +1,10 @@
-//! Rank recent Portuguese headlines by coverage, feed position and age.
+//! Select recent g1 Tecnologia headlines by feed position and age.
 use crate::{
     commands::clean,
     model,
     routines::{Block, Item},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Local, Utc};
 use std::{
     collections::HashSet,
@@ -13,21 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 use xml::reader::{EventReader, XmlEvent};
-#[derive(Copy, Clone)]
-struct Source(&'static str, &'static str, &'static str);
-const SOURCES: [Source; 3] = [
-    Source(
-        "Canaltech",
-        "canaltech.com.br",
-        "https://canaltech.com.br/rss/",
-    ),
-    Source("Tecnoblog", "tecnoblog.net", "https://tecnoblog.net/feed/"),
-    Source(
-        "g1 Tecnologia",
-        "g1.globo.com",
-        "https://g1.globo.com/rss/g1/tecnologia/",
-    ),
-];
+
+const FEED: &str = "https://g1.globo.com/rss/g1/tecnologia/";
+const MAX_STORIES: usize = 3;
+
 #[derive(Default)]
 struct Entry {
     title: String,
@@ -36,14 +25,13 @@ struct Entry {
     category: String,
 }
 struct Story {
-    source: &'static str,
     title: String,
     link: String,
     date: DateTime<Utc>,
     terms: HashSet<String>,
     score: i64,
 }
-fn parse(source: Source, bytes: &[u8], now: DateTime<Utc>) -> Result<Vec<Story>> {
+fn parse(bytes: &[u8], now: DateTime<Utc>) -> Result<Vec<Story>> {
     ensure!(
         !bytes
             .windows(9)
@@ -90,7 +78,7 @@ fn parse(source: Source, bytes: &[u8], now: DateTime<Utc>) -> Result<Vec<Story>>
                     continue;
                 };
                 if url.scheme() != "https"
-                    || url.host_str() != Some(source.1)
+                    || url.host_str() != Some("g1.globo.com")
                     || !url.username().is_empty()
                     || url.password().is_some()
                     || url.port().is_some()
@@ -160,7 +148,6 @@ fn parse(source: Source, bytes: &[u8], now: DateTime<Utc>) -> Result<Vec<Story>>
                     .map(str::to_owned)
                     .collect();
                 list.push(Story {
-                    source: source.0,
                     title,
                     link: url.into(),
                     date,
@@ -181,42 +168,43 @@ fn same(a: &Story, b: &Story) -> bool {
 }
 fn rank(mut items: Vec<Story>) -> Result<Vec<Item>> {
     items.sort_by_key(|s| std::cmp::Reverse(s.score));
-    let mut clusters: Vec<(Story, HashSet<&str>)> = Vec::new();
+    let mut selected = Vec::with_capacity(MAX_STORIES);
     for story in items {
-        if let Some((best, sources)) = clusters.iter_mut().find(|(s, _)| same(s, &story)) {
-            if sources.insert(story.source) {
-                best.score += 250;
-            }
-        } else {
-            let src = story.source;
-            clusters.push((story, HashSet::from([src])));
+        if selected.iter().any(|s| same(s, &story)) {
+            continue;
+        }
+        selected.push(story);
+        if selected.len() == MAX_STORIES {
+            break;
         }
     }
+    let count = selected.len();
     ensure!(
-        !clusters.is_empty(),
-        "Nenhuma manchete recente disponível. Confira a conexão."
+        count > 0,
+        "Nenhuma notícia recente disponível no g1 Tecnologia."
     );
-    let mut used = HashSet::new();
-    let mut cards = Vec::new();
-    let count = clusters.len().min(3);
-    for i in 1..=count {
-        let (idx, _) = clusters
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, (s, _))| s.score - if used.contains(s.source) { 170 } else { 0 })
-            .unwrap();
-        let (s, _) = clusters.swap_remove(idx);
-        used.insert(s.source);
-        let prefix = if i == 1 { "Em tecnologia, " } else { "" };
-        let speech = format!("{prefix}segundo o {}, {}.", s.source, s.title);
+    let mut cards = Vec::with_capacity(count);
+    let source = Block::News.title();
+    for (index, s) in selected.into_iter().enumerate() {
+        // Use the same introduction for local playback and the continuous Fish report.
+        let mut speech = match (index, count) {
+            (0, 1) => format!("No {source}, "),
+            (0, _) => format!("Agora, as notícias do {source}. "),
+            (1, 3) => "Em outra notícia, ".into(),
+            _ => "E para fechar, ".into(),
+        };
+        speech.push_str(&s.title);
+        if !speech.ends_with(['.', '?', '!', '…']) {
+            speech.push('.');
+        }
         let stamp = format!(
-            "{} · {} de 3",
+            "{} · {} de {count}",
             s.date.with_timezone(&Local).format("%d/%m às %H:%M"),
-            i
+            index + 1
         );
         cards.push(Item {
             block: Block::News,
-            value: s.source.into(),
+            value: source.into(),
             detail: s.title,
             stamp,
             speech,
@@ -226,12 +214,12 @@ fn rank(mut items: Vec<Story>) -> Result<Vec<Item>> {
     }
     Ok(cards)
 }
-fn fetch(src: Source) -> Result<Vec<Story>> {
+fn fetch() -> Result<Vec<Story>> {
     let response = model::https()?
         .redirects(0)
         .timeout(Duration::from_secs(8))
         .build()
-        .get(src.2)
+        .get(FEED)
         .set("Accept", "application/rss+xml, application/xml, text/xml")
         .call()?;
     ensure!(response.status() == 200, "Fonte indisponível.");
@@ -241,7 +229,7 @@ fn fetch(src: Source) -> Result<Vec<Story>> {
         .take(3_000_001)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= 3_000_000, "Feed muito grande.");
-    parse(src, &bytes, Utc::now())
+    parse(&bytes, Utc::now())
 }
 pub fn headlines() -> Result<Vec<Item>> {
     static CACHE: Mutex<Option<(Instant, Vec<Item>)>> = Mutex::new(None);
@@ -250,14 +238,9 @@ pub fn headlines() -> Result<Vec<Item>> {
     {
         return Ok(items.clone());
     }
-    let jobs = SOURCES.map(|src| std::thread::spawn(move || fetch(src)));
-    let stories = jobs
-        .into_iter()
-        .filter_map(|j| j.join().ok()?.ok())
-        .flatten()
-        .collect();
+    let stories = fetch().context("Não foi possível consultar o g1 Tecnologia.")?;
     let result = rank(stories)?;
-    if result.len() == 3 {
+    if result.len() == MAX_STORIES {
         *CACHE.lock().unwrap() = Some((Instant::now(), result.clone()));
     }
     Ok(result)
@@ -269,18 +252,18 @@ mod tests {
     fn filters_old_unsafe_and_duplicate_headlines() {
         let mut feed = "<rss><channel>".to_string();
         for (i, (title, host, year)) in [
-            ("Novo processador chega ao Brasil", "tecnoblog.net", 2026),
+            ("Novo processador chega ao Brasil", "g1.globo.com", 2026),
             (
                 "<![CDATA[Novo processador chega ao Brasil!]]>",
-                "tecnoblog.net",
+                "g1.globo.com",
                 2026,
             ),
             ("Conteúdo fora do domínio permitido", "example.org", 2026),
-            ("Uma notícia do ano passado", "tecnoblog.net", 2025),
-            ("Cupom para comprar computador", "tecnoblog.net", 2026),
-            ("Robôs ajudam no cultivo de frutas", "tecnoblog.net", 2026),
-            ("Software livre ganha espaço", "tecnoblog.net", 2026),
-            ("Outra notícia de tecnologia", "tecnoblog.net", 2026),
+            ("Uma notícia do ano passado", "g1.globo.com", 2025),
+            ("Cupom para comprar computador", "g1.globo.com", 2026),
+            ("Robôs ajudam no cultivo de frutas", "g1.globo.com", 2026),
+            ("Software livre ganha espaço", "g1.globo.com", 2026),
+            ("Outra notícia de tecnologia", "g1.globo.com", 2026),
         ]
         .iter()
         .enumerate()
@@ -288,28 +271,55 @@ mod tests {
             feed.push_str(&format!("<item><title>{title}</title><link>https://{host}/noticia/{i}</link><pubDate>01 Mar {year} 10:00:00 +0000</pubDate></item>"));
         }
         feed.push_str("</channel></rss>");
-        let stories = parse(
-            SOURCES[1],
-            feed.as_bytes(),
-            "2026-03-01T12:00:00Z".parse().unwrap(),
-        )
-        .unwrap();
+        let stories = parse(feed.as_bytes(), "2026-03-01T12:00:00Z".parse().unwrap()).unwrap();
         assert_eq!(stories.len(), 5);
         let cards = rank(stories).unwrap();
         assert_eq!(cards.len(), 3);
         assert!(cards[1].detail.starts_with("Robôs"));
+        assert!(cards[2].stamp.ends_with("3 de 3"));
+        assert!(
+            cards[0]
+                .speech
+                .starts_with("Agora, as notícias do g1 Tecnologia.")
+        );
+        for card in &cards[1..] {
+            assert!(!card.speech.contains("g1"));
+            assert_eq!(card.value, "g1 Tecnologia");
+            assert!(card.speech.contains(&card.detail));
+        }
         assert!(rank(vec![]).is_err());
     }
     #[test]
-    #[ignore = "Public Brazilian news feeds, no audio"]
-    fn live_headlines() {
-        for src in SOURCES {
-            println!("{}: {:?}", src.0, fetch(src).map(|r| r.len()));
+    fn partial_selection_never_fills_from_another_site() {
+        let now = "2026-03-01T12:00:00Z".parse().unwrap();
+        let mut feed = String::from("<rss><channel>");
+        for host in [
+            "canaltech.com.br",
+            "tecnoblog.net",
+            "g1.globo.com.example.org",
+            "g1.globo.com",
+        ] {
+            feed.push_str(&format!("<item><title>Destaque publicado por {host}</title><link>https://{host}/noticia/1</link><pubDate>01 Mar 2026 10:00:00 +0000</pubDate></item>"));
         }
+        feed.push_str("</channel></rss>");
+        let cards = rank(parse(feed.as_bytes(), now).unwrap()).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].value, "g1 Tecnologia");
+        assert_eq!(
+            cards[0].link.as_deref(),
+            Some("https://g1.globo.com/noticia/1")
+        );
+        assert!(cards[0].speech.starts_with("No g1 Tecnologia, "));
+        assert!(cards[0].stamp.ends_with("1 de 1"));
+    }
+    #[test]
+    #[ignore = "Public g1 Tecnologia feed, no audio"]
+    fn live_headlines() {
         let cards = headlines().unwrap();
-        assert_eq!(cards.len(), 3);
+        assert!((1..=MAX_STORIES).contains(&cards.len()));
         for c in cards {
-            assert!(c.link.unwrap().starts_with("https://"));
+            assert_eq!(c.value, "g1 Tecnologia");
+            assert!(c.link.unwrap().starts_with("https://g1.globo.com/"));
             println!("{} {}", c.value, c.stamp);
         }
     }

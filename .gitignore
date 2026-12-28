@@ -18,6 +18,11 @@
 *.partial
 *.user
 *.dat
+*.sjvoice
+jarvis.spk
+jarvis.rvq
+jarvis.txt
+parametros.json
 *.key
 *.pem
 .env

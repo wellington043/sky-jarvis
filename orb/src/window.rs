@@ -1,6 +1,6 @@
 //! A single top-down DIB reused between frames. Alpha-zero pixels let clicks pass through.
 use crate::anchor::{Anchor, Point};
-use crate::mesh::{Canvas, Pulse};
+use crate::mesh::{Canvas, Motion};
 use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*},
     core::{Error, Result},
@@ -23,14 +23,12 @@ impl Layer {
         &mut self,
         hwnd: HWND,
         placement: (Point, Anchor),
-        time: f32,
-        pulse: Pulse,
+        motion: Motion,
         transparency: u8,
-        spin_seconds: f64,
     ) -> Result<()> {
         let (pos, anchor) = placement;
         let clip = anchor.clip(pos, self.size);
-        let data = self.canvas.draw(time, pulse, transparency, spin_seconds);
+        let data = self.canvas.frame(motion, transparency);
         self.dib.update(hwnd, pos, data, clip, 255)
     }
 }

@@ -5,7 +5,7 @@ use sky_jarvis::speech::Stage;
 use sky_jarvis::{
     commands::Command,
     engine::{Engine, Event, Mode},
-    model,
+    model, qwen,
     settings::{Settings, Training, valid_name},
 };
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ const PAGES: [(&str, Icon); 7] = [
 ];
 pub struct App {
     sky: crate::sky::Sky,
+    voice_orb: VoiceOrb,
     engine: Engine,
     inbox: crate::inbox::Panel,
     routines: crate::rotinas::Editor,
@@ -52,6 +53,9 @@ impl App {
     pub fn new(ctx: &Context) -> Self {
         theme(ctx);
         let settings = Settings::load();
+        if !cfg!(any(test, feature = "screenshot")) {
+            qwen::preload(&settings);
+        }
         let training = Training::load(&settings.wake);
         let name = settings.wake.clone();
         let engine = Engine::default();
@@ -78,6 +82,7 @@ impl App {
         };
         Self {
             sky: crate::sky::Sky::new(ctx),
+            voice_orb: VoiceOrb::default(),
             engine,
             inbox: crate::inbox::Panel::new(),
             routines,
@@ -368,14 +373,7 @@ impl App {
         let available = controls - 190.;
         let cy = 91. + available * 0.5 + (available - 256.).max(0.) * 0.25;
         let diameter = (available - 24.).clamp(130., 264.);
-        orb(
-            ui,
-            self.sky.orb.id(),
-            pos2(cx, cy),
-            diameter,
-            self.level,
-            self.ready,
-        );
+        self.voice_orb.draw(ui, pos2(cx, cy), diameter);
         let live = self.mode.is_some();
         let badge = match (self.mode, self.ready) {
             (None, _) if !self.installed => "Primeiro acesso",
@@ -859,7 +857,7 @@ impl App {
             a,
             top + 583.,
             if prefs.qwen {
-                "A voz é gerada neste PC. O primeiro uso pode levar alguns segundos para carregar."
+                crate::voice_form::status(prefs.keep_warm, qwen::load_state())
             } else if prefs.online {
                 "A Fish Audio recebe o texto do exemplo e da leitura. Pode haver cobrança."
             } else {
@@ -1050,7 +1048,10 @@ impl App {
         }
         if let Some(done) = self.offline.poll() {
             match done {
-                Ok(msg) => self.message(msg, false),
+                Ok(msg) => {
+                    self.message(msg, false);
+                    qwen::preload(&self.settings);
+                }
                 Err(msg) => self.message(msg, true),
             }
         }
@@ -1081,7 +1082,7 @@ impl App {
                 r(left, top, inner, 610.),
                 &mut self.settings,
                 &self.engine,
-                self.sky.orb.id(),
+                &mut self.voice_orb,
                 self.permission.busy,
             ),
             3 => self.consultas.show(
@@ -1106,8 +1107,12 @@ impl App {
             }
         }
         if self.settings != before {
-            if before.qwen && (!self.settings.qwen || !self.settings.keep_warm) {
-                sky_jarvis::qwen::release();
+            if (before.qwen, before.keep_warm) != (self.settings.qwen, self.settings.keep_warm) {
+                if self.settings.qwen && self.settings.keep_warm {
+                    qwen::preload(&self.settings);
+                } else if before.qwen {
+                    qwen::release();
+                }
             }
             self.engine
                 .set_routines(&self.routines.book, &self.settings);
@@ -1171,6 +1176,12 @@ impl App {
                 "Preparando o modelo   ·   {:.0}%",
                 self.engine.progress() * 100.
             )
+        } else if self.settings.qwen
+            && self.settings.keep_warm
+            && !self.error
+            && qwen::load_state() == qwen::LoadState::Loading
+        {
+            "Carregando o Jarvis Offline em segundo plano…".into()
         } else if locked && !self.error {
             "Pause a escuta local para editar estas configurações.".into()
         } else if self.page == 2 && self.settings.online && self.fish.dirty() && !self.error {

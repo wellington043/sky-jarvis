@@ -5,9 +5,9 @@ pub mod mesh;
 mod meter;
 mod window;
 
-use crate::mesh::{DEFAULT_TRANSPARENCY, Pulse};
+use crate::mesh::{DEFAULT_TRANSPARENCY, Motion};
 use anchor::{Anchor, Point, Tracker};
-use meter::{Envelope, Meters};
+pub use meter::{speech_level, speech_output};
 use std::{cell::RefCell, env, fs, path::PathBuf, time::Instant};
 use std::{
     sync::{
@@ -122,14 +122,10 @@ struct Orb {
     prefs: Preferences,
     anchor: Anchor,
     drag: Option<Point>,
-    meters: Option<Meters>,
-    envelope: Envelope,
+    motion: Motion,
     flags: Arc<Flags>,
     last: Instant,
-    phase: f32,
-    spin_seconds: f64,
     frame_ms: u128,
-    demo: Option<Instant>,
 }
 
 fn cursor() -> Option<Point> {
@@ -147,15 +143,11 @@ impl Orb {
             layer: Layer::new(anchor.size(prefs.logical))?,
             prefs,
             anchor,
-            meters: Meters::new().ok(),
-            envelope: Envelope::default(),
+            motion: Motion::default(),
             drag: None,
             flags,
             last: Instant::now(),
-            phase: 0.,
-            spin_seconds: 0.,
             frame_ms: 0,
-            demo: None,
         })
     }
     fn pos(&self) -> Point {
@@ -197,12 +189,16 @@ impl Orb {
     }
     fn tick(&mut self, hwnd: HWND, anchor: Anchor) -> Result<()> {
         let now = Instant::now();
+        let peak = speech_level();
         if self.drag.is_none() {
             let changed = self.anchor.input != anchor.input
                 || self.anchor.work != anchor.work
                 || self.anchor.dpi != anchor.dpi
                 || self.anchor.skydive != anchor.skydive;
-            if !changed && self.last.elapsed().as_millis() < self.frame_ms {
+            if !changed
+                && now.duration_since(self.last).as_millis() < self.frame_ms
+                && (peak == 0. || self.frame_ms <= 25)
+            {
                 return Ok(());
             }
             self.anchor = anchor;
@@ -211,47 +207,20 @@ impl Orb {
                 self.layer = Layer::new(size)?;
             }
         }
-        let dt = now.duration_since(self.last).as_secs_f32().min(0.12);
-        if self.prefs.rotate {
-            self.spin_seconds =
-                (self.spin_seconds + now.duration_since(self.last).as_secs_f64()).rem_euclid(60.);
-        }
+        let dt = now.duration_since(self.last).as_secs_f32();
         self.last = now;
-        let raw = if let Some(m) = self.meters.as_mut() {
-            m.set_targets([Some(self.anchor.skydive), Some(std::process::id())]);
-            m.sample()
-        } else {
-            Pulse::default()
-        };
-        let mut pulse = self.envelope.update(dt, raw);
-        if let Some(start) = self.demo {
-            let elapsed = start.elapsed().as_secs_f32();
-            if elapsed < 6. {
-                pulse = Pulse::demo(elapsed);
-            } else {
-                self.demo = None;
-            }
-        }
-        let speed = if self.demo.is_some() {
-            1.
-        } else {
-            0.33 + 1.2 * pulse.strength()
-        };
-        self.phase = (self.phase + dt * speed).rem_euclid(std::f32::consts::TAU);
+        self.motion.tick(dt, peak, self.prefs.rotate);
         self.layer.paint(
             hwnd,
             (self.pos(), self.anchor),
-            self.phase,
-            pulse,
+            self.motion,
             self.prefs.transparency,
-            self.spin_seconds,
         )?;
-        self.frame_ms = if self.demo.is_some() || pulse.strength() > 0.018 || self.drag.is_some() {
-            30
+        self.frame_ms = if self.motion.tail > 0.018 || self.drag.is_some() {
+            25
         } else {
-            70
+            48
         };
-
         Ok(())
     }
 }
@@ -269,7 +238,6 @@ fn menu(hwnd: HWND) -> Result<()> {
         let m = CreatePopupMenu()?;
         let selected = (|| -> Result<i32> {
             AppendMenuW(m, MF_STRING, 1, w!("Voltar à entrada do Skydive"))?;
-            AppendMenuW(m, MF_STRING, 2, w!("Simular fala por 6 segundos"))?;
             AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null())?;
             for (index, name) in [w!("Pequeno"), w!("Médio"), w!("Grande")]
                 .into_iter()
@@ -323,9 +291,6 @@ fn menu(hwnd: HWND) -> Result<()> {
         match selected? {
             1 => {
                 with_orb(Orb::reset);
-            }
-            2 => {
-                with_orb(|a| a.demo = Some(Instant::now()));
             }
             i @ 3..=5 => {
                 with_orb(|a| a.resize(SIZES[i as usize - 3])).transpose()?;
@@ -481,7 +446,7 @@ impl Drop for Controller {
 }
 
 // Track position at the display's usual cadence even when rendering at idle speed.
-// When the bar disappears or the toggle is off, release the meters and the DIB.
+// When the bar disappears or the toggle is off, release the graphics buffers.
 fn refresh(hwnd: HWND, flags: &Arc<Flags>, tracker: &mut Tracker) -> Result<u32> {
     let next = if flags.enabled.load(Ordering::Acquire) {
         tracker.read()
@@ -597,8 +562,7 @@ mod tests {
                 dpi: 96,
             };
             let mut orb = Orb::new(anchor, Arc::new(Flags::default()))?;
-            orb.demo = Some(Instant::now());
-            assert!(orb.meters.is_some());
+            assert_eq!(orb.motion.energy, 0.);
             let hwnd = create_window(w!("SkyJarvis.OrbTest"))?;
             let flags = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
             let expected = (WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0;

@@ -1,14 +1,38 @@
 # Sky Jarvis
 
-Painel de voz para o **Skydive no Windows**. Diga **“Jarvis”** ou **“Ei, Jarvis”** para solicitar o foco da entrada e ligar o microfone do Skydive. Diga **“Parar”** para silenciar o Skydive e continuar aguardando a próxima chamada.
+Controle o **Skydive no Windows** por voz. Diga **“Jarvis”** ou **“Ei, Jarvis”** para ativar o microfone do Skydive enquanto usa outro aplicativo. Diga **“Parar”** para silenciar o Skydive. O Sky Jarvis continua aguardando a próxima chamada.
 
-O aplicativo é escrito em Rust, com interface nativa em egui. O reconhecimento usa o Parakeet TDT v3 no computador. Projeto de comunidade independente, em fase experimental.
+**[Baixar Sky Jarvis 0.7.1 para Windows x64](https://github.com/wellington043/sky-jarvis/releases/download/v0.7.1/Sky-Jarvis-0.7.1-Windows-x64-Setup.exe)** · [Notas da versão](https://github.com/wellington043/sky-jarvis/releases/tag/v0.7.1) · [SHA-256](https://github.com/wellington043/sky-jarvis/releases/download/v0.7.1/Sky-Jarvis-0.7.1-Windows-x64-Setup.exe.sha256)
 
-![Painel do Sky Jarvis com controles separados de escuta e de microfone do Skydive](docs/painel.png)
+O **Jarvis Offline** narra respostas e rotinas em português do Brasil no próprio computador. A versão 0.7.1 inclui o timbre opcional Jarvis no instalador, um [Orb que acompanha a fala](#orb-flutuante) e o [resumo de tecnologia do g1](#tecnologia) com uma única apresentação da fonte.
+
+![Sky Jarvis 0.7.1 com o Orb, o botão Iniciar escuta e o controle Silenciar Skydive](docs/painel.png)
+
+## Instalar no Windows
+
+1. Feche o Sky Jarvis se ele já estiver aberto. Baixe o arquivo `Sky-Jarvis-0.7.1-Windows-x64-Setup.exe` em [Releases](https://github.com/wellington043/sky-jarvis/releases/tag/v0.7.1). Os arquivos **Source code** contêm o código para desenvolvedores.
+2. Execute o instalador na conta do Windows que usará o painel. Mantenha **Incluir o timbre Jarvis** marcado para disponibilizar essa voz. As preferências salvas e o treino da conta são preservados.
+3. Para ouvir a voz, abra **Voz → Jarvis Offline → Jarvis**, clique em **Baixar modelo** se necessário e depois em **Ouvir exemplo**. A síntese funciona sem chave da Fish Audio.
+4. Para chamar o assistente pelo microfone, abra **Início**, baixe o modelo de reconhecimento e clique em **Iniciar escuta**. Consulte os [primeiros passos](#primeiros-passos) para testar a chamada e configurar o Skydive.
+
+O instalador não baixa os modelos automaticamente. Escolha no painel os recursos que deseja usar.
+
+| Recurso | Onde baixar | Download inicial |
+| --- | --- | --- |
+| Chamadas e comandos de voz com Parakeet TDT v3 | **Início** | 640 MiB |
+| Narração local com Qwen3-TTS 1.7B | **Voz → Jarvis Offline** | 2,44 GB para todos os timbres |
+
+O instalador ainda não tem assinatura digital. Para conferir a integridade, compare o resultado do PowerShell com o [SHA-256 publicado](https://github.com/wellington043/sky-jarvis/releases/download/v0.7.1/Sky-Jarvis-0.7.1-Windows-x64-Setup.exe.sha256). Execute o comando na pasta do download.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Sky-Jarvis-0.7.1-Windows-x64-Setup.exe'
+```
+
+[Configurar a leitura](#voz-e-leitura) · [Criar a rotina Bom dia](#rotinas-e-protocolo-de-bom-dia) · [Configurar o WhatsApp](#whatsapp-e-respostas-por-voz) · [Compilar o projeto](#compilar-e-abrir)
 
 ## Usar o painel
 
-Na barra superior, clique em uma aba, arraste a seleção ou use **Tab** e as setas. Em **Início**, a esfera reage ao nível do microfone durante a escuta. **Pausar escuta** interrompe o reconhecimento local e a leitura. Para fechar apenas o microfone do Skydive, use **Silenciar Skydive**.
+Na barra superior, clique em uma aba, arraste a seleção ou use **Tab** e as setas. Em **Início**, a esfera reage apenas à voz reproduzida pelo Sky Jarvis. **Pausar escuta** interrompe o reconhecimento local e a leitura. Para fechar apenas o microfone do Skydive, use **Silenciar Skydive**.
 
 Você pode consultar **Voz** e **Ajustes** enquanto a escuta está ativa. Para editar essas opções, clique em **Pausar escuta** no topo. Volte a **Início** para reiniciar a escuta.
 
@@ -54,7 +78,7 @@ Se você habilitar **Permitir leitura com a Fish Audio** e escolher essa voz na 
 
 ## Rotinas e protocolo de bom dia
 
-Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje, o dólar, três manchetes de tecnologia e os compromissos restantes do dia. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
+Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia”** em uma única frase. O Sky Jarvis apresenta uma saudação de acordo com a hora, a data e a hora locais, a previsão de hoje, o dólar, até três manchetes do g1 Tecnologia e os compromissos restantes do dia. A rotina funciona com o Skydive fechado. Para ver os cartões junto à entrada, abra o Skydive e ative o **Orb flutuante** em **Início**.
 
 ![Editor de rotinas com frase, tratamento, narração, horário e sequência de blocos](docs/rotinas.png)
 
@@ -64,7 +88,7 @@ Com a escuta local ativa, diga **“Bom dia, Jarvis”** ou **“Jarvis, bom dia
 4. Use **Prévia** para testar os cartões com exemplos, sem rede, microfone ou áudio. **Executar** usa a configuração em edição e consulta os serviços necessários. Se a narração estiver ativa, usa a voz selecionada. A Fish Audio recebe o texto que narra e pode consumir créditos. A agenda tem uma permissão própria.
 5. Clique em **Salvar** para aplicar à chamada por voz e ao agendamento. Para excluir uma rotina, selecione-a e confirme a exclusão. O editor mantém pelo menos uma rotina.
 
-![Prévia silenciosa com o cartão de clima e o resumo da sequência](docs/resumo.png)
+![Prévia silenciosa do cartão de tecnologia com uma manchete fictícia e o resumo da sequência](docs/resumo.png)
 
 **Pular**, **Repetir** e **Encerrar** controlam a apresentação. Com a escuta local ativa, também é possível dizer “Pular”, “Repetir” ou “Encerrar resumo”. “Parar” continua reservado ao microfone do Skydive. Depois da apresentação, clique em qualquer item exibido no resumo para rever os detalhes sem repetir o áudio. Se faltar uma consulta, o respectivo cartão indica o problema e a rotina segue.
 
@@ -80,11 +104,11 @@ As frases, o tratamento e a programação ficam em `routines.json` na pasta loca
 
 ### Tecnologia
 
-O bloco **Tecnologia · 3 notícias** consulta os feeds de [Canaltech](https://canaltech.com.br/rss/), [Tecnoblog](https://tecnoblog.net/feed/) e [g1 Tecnologia](https://g1.globo.com/rss/g1/tecnologia/). O Sky Jarvis combina a posição no feed, a hora de publicação e a cobertura em mais de uma fonte. Agrupa títulos parecidos, reduz a repetição de veículos e filtra ofertas. A seleção é automática e pode deixar passar duas abordagens de um mesmo assunto.
+O bloco **g1 Tecnologia** consulta exclusivamente o [feed de tecnologia do g1](https://g1.globo.com/rss/g1/tecnologia/). A rotina seleciona até três manchetes das últimas 72 horas pela posição no feed e pela hora de publicação. Filtra ofertas e evita títulos repetidos ou muito parecidos.
 
-Cada cartão traz uma manchete, o veículo, a data e a hora. Use **Abrir notícia na fonte** para abrir o artigo no navegador. Durante a apresentação, **Pular** avança uma notícia. Ao terminar, as setas na coluna **Resumo** permitem percorrer as páginas. A prévia usa exemplos fictícios sem links.
+A narração anuncia o g1 Tecnologia uma vez no começo do bloco. Cada cartão traz uma manchete, o veículo, a data e a hora. Use **Abrir notícia na fonte** para abrir o artigo no navegador. Durante a apresentação, **Pular** avança uma notícia. Ao terminar, as setas na coluna **Resumo** permitem percorrer as páginas. A prévia usa exemplos fictícios sem links.
 
-A rotina busca até três destaques das últimas 72 horas. Se uma fonte falhar, as demais continuam disponíveis. Se não houver material recente, o cartão avisa. A seleção completa pode ficar dez minutos na memória.
+Se houver apenas uma ou duas manchetes válidas, a rotina apresenta só as disponíveis. Se o g1 estiver indisponível ou não houver notícias recentes, o cartão avisa e a rotina segue com os outros blocos. A seleção completa pode ficar dez minutos na memória.
 
 ### Google Agenda
 
@@ -93,7 +117,7 @@ A rotina busca até três destaques das últimas 72 horas. Se uma fonte falhar, 
 1. Abra **Rotinas → Conectar agenda → Abrir Google Agenda**.
 2. Em **Configurações das minhas agendas**, escolha a agenda e entre em **Integrar agenda**. Copie o **Endereço secreto no formato iCal**. Esse endereço dá acesso de leitura à agenda. Mantenha-o privado. Algumas organizações limitam esse recurso. Consulte a [ajuda do Google Agenda](https://support.google.com/calendar/answer/37648?hl=pt-BR).
 3. Cole o endereço no campo protegido do Sky Jarvis. Clique em **Salvar e testar**. A verificação informa a quantidade de compromissos restantes, sem reproduzir áudio. O aplicativo só substitui uma conexão salva depois de validar a nova.
-4. Em **Voltar às rotinas**, confira se **Google Agenda** e **Tecnologia · 3 notícias** estão ativos em **Bom dia**. Rotinas personalizadas salvas antes da 0.5.0 conservam seus blocos. Ative os novos e clique em **Salvar**.
+4. Em **Voltar às rotinas**, confira se **Google Agenda** e **g1 Tecnologia** estão ativos em **Bom dia**. Rotinas personalizadas salvas antes da 0.5.0 conservam seus blocos. Ative os novos e clique em **Salvar**.
 
 A integração lê uma agenda. O Google fornece um arquivo iCal que pode conter eventos de outras datas e campos adicionais. O Sky Jarvis processa o arquivo em memória e mostra os compromissos restantes no dia local do Windows. Primeiro vêm os próximos horários, depois eventos em andamento e de dia inteiro. O resumo sinaliza sobreposições e considera repetições, cancelamentos e alterações de horário. Uma falha de leitura gera um aviso separado de uma agenda livre.
 
@@ -140,7 +164,7 @@ A ação silencia o microfone do Skydive sem pressionar o botão de encerrar a t
 
 Em **Início**, **Orb flutuante** vem ligado. A esfera acompanha a barra de entrada do Skydive, mesmo com o painel do Sky Jarvis minimizado. Quando a barra desaparece, a esfera se oculta até a entrada voltar. Você pode desligar o Orb sem interromper a escuta ou a leitura. O painel lembra sua escolha.
 
-Arraste a esfera para ajustar a posição e dê dois cliques para centralizá-la novamente. Com o botão direito, ajuste o tamanho, a transparência e a rotação. Para experimentar a animação sem abrir o microfone, escolha **Simular fala por 6 segundos**.
+Arraste a esfera para ajustar a posição e dê dois cliques para centralizá-la novamente. Com o botão direito, ajuste o tamanho, a transparência e a rotação. Para ver a reação à voz, abra **Voz → Ouvir exemplo**. A demonstração usa a voz selecionada. Se escolher a Fish Audio, o serviço poderá contabilizar o uso.
 
 O Orb já faz parte do Sky Jarvis. Se usava o protótipo separado, feche o **Sky Orb.exe** antes de abrir o painel atualizado. Os ajustes visuais anteriores são aproveitados. A posição inicial passa a ser relativa à entrada do Skydive.
 
@@ -211,12 +235,14 @@ A leitura funciona durante a escuta ativa. Confira o cartão **Voz** em **Iníci
 
 ### Jarvis Offline
 
-![Três timbres do Jarvis Offline e o controle para manter o modelo na memória](docs/jarvis-offline.png)
+![Aba Voz com o timbre Jarvis selecionado entre quatro opções e o carregamento em memória ativado](docs/jarvis-offline.png)
 
 1. Abra **Voz** e escolha **Jarvis Offline**. Se o painel estiver bloqueado, pause a escuta antes de editar.
 2. Clique em **Baixar modelo**. A primeira instalação transfere cerca de 2,44 GB do Hugging Face. **Verificar** confere os arquivos por SHA-256 e baixa novamente os que estiverem ausentes ou corrompidos.
-3. Selecione **Clássico**, **Grave** ou **Direto** e clique em **Ouvir exemplo**. O painel salva o timbre e o volume automaticamente.
-4. Deixe **Manter na memória** ligado para reduzir a espera entre falas. Desligue para liberar a memória da GPU depois de cada síntese. A primeira execução pode levar dezenas de segundos para conferir o modelo, preparar a GPU e gerar áudio. Interromper uma geração em andamento também pode descarregar o modelo.
+3. Selecione **Clássico**, **Grave**, **Direto** ou **Jarvis** (opcional) e clique em **Ouvir exemplo**. Se o timbre Jarvis não aparecer, execute a edição do instalador que o inclui e marque a opção correspondente. Um [perfil pessoal instalado](docs/qwen.md#perfil-pessoal) aparece como **Pessoal**. Se for idêntico ao Jarvis do pacote, aparece uma única opção **Jarvis**. O painel salva o timbre e o volume automaticamente.
+4. Com **Manter na memória** ligado, o Sky Jarvis prepara a voz em segundo plano ao abrir o painel ou selecionar o Jarvis Offline. O teste de inicialização é local e silencioso. A aba **Voz** mostra **Jarvis Offline pronto** quando o modelo já pode responder. Se uma resposta chegar antes, ela aguarda o fim do carregamento.
+
+Desligue **Manter na memória** para carregar o modelo só na hora da leitura e liberar a memória da GPU depois de cada síntese. Interromper uma geração em andamento também pode descarregar o modelo.
 
 A síntese usa [Qwen3-TTS 1.7B Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) em Q8 e o decodificador de 12 Hz em BF16. A seleção vale para as respostas do Skydive, consultas, rotina, agenda e notificações com narração habilitada. Os cartões da rotina acompanham a reprodução de cada trecho. A voz local funciona sem chave ou conexão depois do download. O Skydive e as consultas a fontes externas ainda dependem dos respectivos serviços.
 
@@ -260,7 +286,7 @@ Se parte do áudio já tocou, os dois botões recomeçam o trecho. **Parar leitu
 
 - A escuta começa pausada. O microfone só é aberto ao iniciar a escuta, o treino ou um teste. O áudio captado é processado em memória.
 - O programa salva as preferências, o perfil acústico e o modelo em `%LOCALAPPDATA%\SkyJarvis\community`. A variável `SKY_JARVIS_HOME` permite escolher um diretório separado. Trate o perfil como dado pessoal.
-- Para posicionar o Orb, o painel consulta a geometria da janela do Skydive. A animação usa os medidores de volume das sessões de áudio existentes dos dois aplicativos. As preferências visuais ficam em `%LOCALAPPDATA%\SkyJarvis\Orb` ou em `Orb` dentro de `SKY_JARVIS_HOME` quando configurado.
+- Para posicionar o Orb, o painel consulta a geometria da janela do Skydive. As faixas de luz e as partículas reagem apenas ao áudio de voz enviado à saída do Sky Jarvis. A rotação suave continua nos intervalos. A fala no microfone, o som de outros aplicativos e o carregamento silencioso do Qwen não geram pulsos. As preferências visuais ficam em `%LOCALAPPDATA%\SkyJarvis\Orb` ou em `Orb` dentro de `SKY_JARVIS_HOME` quando configurado.
 - A captura é limitada à janela de respostas identificada do pacote do Skydive. Quadros opacos são rejeitados. Imagens e transcrições não são gravadas em disco pelo painel.
 - Com a voz do Windows, o reconhecimento e a síntese funcionam localmente após a instalação do modelo. O próprio Skydive tem processamento e permissões independentes.
 - A integração usa os controles de acessibilidade do pacote do Windows e verifica a sessão de áudio do processo. Mudanças nos botões, nas permissões ou na política de foco do Windows podem impedir o controle. Prefira iniciar ambos com os privilégios normais do usuário. O painel não dispara atalhos globais. A permissão opcional do auxiliar vale somente para a sessão atual.
@@ -268,10 +294,12 @@ Se parte do áudio já tocou, os dois botões recomeçam o trecho. **Parar leitu
 
 ## Desenvolvimento
 
-Consulte o [guia de contribuição](CONTRIBUTING.md) para ver os módulos, os testes e como reproduzir as capturas do painel.
+O projeto é independente e experimental. O aplicativo é escrito em Rust com interface nativa em egui. Consulte o [guia de contribuição](CONTRIBUTING.md) para ver os módulos, os testes e como reproduzir as capturas do painel. Veja também [como gerar o instalador](docs/qwen.md#gerar-o-instalador).
 
 ## Créditos e licença
 
 O projeto se baseia no [Sky Listener](https://github.com/gjoliveira9634/sky-listener/tree/53253cb86b6f0ed92ab441670f805592604a73b7), de gjoliveira9634. O código do Sky Jarvis é distribuído sob a [licença MIT](LICENSE).
+
+O timbre opcional **Jarvis** é distribuído dentro do instalador da versão 0.7.1, separadamente dos três timbres sintéticos do código-fonte. A licença MIT do código não abrange esse arquivo de voz. Consulte os [detalhes dos perfis e do motor de voz](docs/qwen.md).
 
 O modelo [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) é obtido separadamente na [conversão INT8 para sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tree/ed5d745623472f97cfc2e6c2916ee248798fc5a8). Os pesos, o [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), o [ONNX Runtime](https://github.com/microsoft/onnxruntime), as vozes e os serviços externos seguem as respectivas licenças e termos.

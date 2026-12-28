@@ -13,13 +13,16 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     time::{Duration, Instant},
 };
 
+pub mod personal;
 pub const TIMBRES: [&str; 3] = ["Clássico", "Grave", "Direto"];
+pub const PERSONAL: usize = TIMBRES.len();
+// Preserve index 3 for existing DPAPI-protected profiles.
+pub const JARVIS: usize = PERSONAL + 1;
 pub const TALKER: &str = "qwen-talker-1.7b-base-Q8_0.gguf";
 pub const CODEC: &str = "qwen-tokenizer-12hz-BF16.gguf";
 const SOURCE: &str = "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/b7ee2e8c7459c3bea99da23e3d178125a7d1713c";
@@ -209,20 +212,72 @@ impl Worker {
         Ok(true)
     }
 }
-static VOICE: Mutex<Option<Worker>> = Mutex::new(None);
-static RELEASE: AtomicBool = AtomicBool::new(false);
-pub fn release() {
-    RELEASE.store(true, Ordering::Release);
-    release_if_idle();
+// Serialize access to the worker pipe, including the silent startup pass.
+static STREAM: Mutex<()> = Mutex::new(());
+
+// The panel only needs this short-lived lock. A stream borrows the worker
+// while in flight and puts it back unless a release invalidated its generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    Idle,
+    Loading,
+    Ready,
+    Failed,
 }
 
-fn release_if_idle() {
-    if let Ok(mut guard) = VOICE.try_lock()
-        && RELEASE.swap(false, Ordering::AcqRel)
-    {
-        guard.take();
-    }
+struct Control {
+    worker: Option<Worker>,
+    generation: u64,
+    state: LoadState,
 }
+static CONTROL: Mutex<Control> = Mutex::new(Control {
+    worker: None,
+    generation: 0,
+    state: LoadState::Idle,
+});
+
+fn control() -> std::sync::MutexGuard<'static, Control> {
+    CONTROL.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+pub fn load_state() -> LoadState {
+    control().state
+}
+
+pub fn release() {
+    let mut ctl = control();
+    ctl.generation = ctl.generation.wrapping_add(1);
+    ctl.state = LoadState::Idle;
+    // An active reader finishes its sentence and retires the worker itself.
+    let retired = ctl.worker.take();
+    drop(ctl);
+    drop(retired);
+}
+
+fn should_prepare(prefs: &Settings) -> bool {
+    prefs.qwen && !prefs.online && prefs.keep_warm && prefs.timbre <= JARVIS
+}
+
+/// Prime both the weights and the first Vulkan inference. PCM is drained to
+/// the normal end marker without opening a sound device or a speech job.
+pub fn preload(prefs: &Settings) {
+    if !should_prepare(prefs) || !available() || !installed() {
+        return;
+    }
+    let generation = control().generation;
+    let timbre = prefs.timbre;
+    std::thread::spawn(move || {
+        let _ = run(
+            "Olá.",
+            timbre,
+            true,
+            Some(generation),
+            || control().generation == generation,
+            |_| Ok(()),
+        );
+    });
+}
+
 pub fn synthesize(
     text: &str,
     prefs: &Settings,
@@ -230,29 +285,75 @@ pub fn synthesize(
     send: impl FnMut(&[f32]) -> Result<()>,
 ) -> Result<()> {
     ensure!(
-        prefs.qwen && !prefs.online && prefs.timbre < TIMBRES.len(),
+        prefs.qwen && !prefs.online && prefs.timbre <= JARVIS,
         "Selecione um timbre do Jarvis Offline."
     );
     ensure!(
         !text.trim().is_empty() && !text.contains('\0'),
         "Texto de voz inválido."
     );
+    run(text, prefs.timbre, prefs.keep_warm, None, current, send)
+}
+
+fn run(
+    text: &str,
+    timbre: usize,
+    keep_warm: bool,
+    preload: Option<u64>,
+    current: impl Fn() -> bool,
+    send: impl FnMut(&[f32]) -> Result<()>,
+) -> Result<()> {
     if !current() {
         return Ok(());
     }
-    let mut slot = VOICE.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_none() {
-        *slot = Some(Worker::spawn()?);
+    // Remember a release even if it happens while a real request is
+    // waiting for the warm-up. It may still play but must not retain VRAM.
+    let requested = preload.unwrap_or_else(|| control().generation);
+    // The first real request can win the race with startup. In either
+    // order, start just one process and never mix the two PCM streams.
+    let _stream = STREAM.lock().unwrap_or_else(|e| e.into_inner());
+    if !current() {
+        return Ok(());
     }
-    let result = slot
-        .as_mut()
-        .unwrap()
-        .speak(text, prefs.timbre, current, send);
-    if !prefs.keep_warm || !matches!(result, Ok(true)) {
-        slot.take();
+    let (generation, mut worker) = {
+        let mut ctl = control();
+        if preload.is_some_and(|ticket| ticket != ctl.generation) {
+            return Ok(());
+        }
+        if ctl
+            .worker
+            .as_mut()
+            .is_some_and(|w| !matches!(w.child.try_wait(), Ok(None)))
+        {
+            ctl.worker.take();
+        }
+        if ctl.worker.is_none() {
+            ctl.state = LoadState::Loading;
+        } else if preload.is_some() {
+            return Ok(());
+        }
+        (ctl.generation, ctl.worker.take())
+    };
+    let result = (|| -> Result<bool> {
+        if timbre >= PERSONAL {
+            personal::for_timbre(timbre)?;
+        }
+        if worker.is_none() {
+            worker = Some(Worker::spawn()?);
+        }
+        worker.as_mut().unwrap().speak(text, timbre, current, send)
+    })();
+    let mut ctl = control();
+    if generation == ctl.generation {
+        ctl.state = match &result {
+            Ok(true) if keep_warm && requested == generation => {
+                ctl.worker = worker;
+                LoadState::Ready
+            }
+            Err(_) => LoadState::Failed,
+            _ => LoadState::Idle,
+        };
     }
-    drop(slot);
-    release_if_idle();
     result.map(|_| ())
 }
 
@@ -356,6 +457,94 @@ fn spoken(s: &str) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn startup_requires_exclusive_offline_voice_and_memory_opt_in() {
+        let mut p = Settings::default();
+        assert!(!should_prepare(&p));
+        p.online = true;
+        assert!(!should_prepare(&p));
+        p.qwen = true;
+        assert!(!should_prepare(&p));
+        p.online = false;
+        p.timbre = PERSONAL;
+        assert!(should_prepare(&p));
+        p.keep_warm = false;
+        assert!(!should_prepare(&p));
+        p.keep_warm = true;
+        p.timbre = JARVIS;
+        assert!(should_prepare(&p));
+        p.timbre = JARVIS + 1;
+        assert!(!should_prepare(&p));
+    }
+
+    #[test]
+    fn stale_startup_cannot_reload_after_release() {
+        let stale = control().generation.wrapping_sub(1);
+        run(
+            "Olá.",
+            0,
+            true,
+            Some(stale),
+            || true,
+            |_| panic!("áudio inesperado"),
+        )
+        .unwrap();
+        assert!(control().worker.is_none());
+    }
+
+    #[test]
+    #[ignore = "Requires installed Qwen weights and the release worker. Silent, no playback."]
+    fn startup_preload_reuses_the_process_and_does_not_leak_audio() {
+        let p = Settings {
+            qwen: true,
+            timbre: if personal::load().is_ok() {
+                PERSONAL
+            } else {
+                0
+            },
+            ..Default::default()
+        };
+        assert!(installed() && available());
+        let started = Instant::now();
+        preload(&p);
+        let dispatch = started.elapsed();
+        assert!(dispatch < Duration::from_secs(1));
+        while load_state() != LoadState::Ready {
+            assert_ne!(load_state(), LoadState::Failed);
+            assert!(started.elapsed() < Duration::from_secs(100));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let loaded = started.elapsed();
+        let pid = || control().worker.as_ref().unwrap().child.id();
+        let original = pid();
+        preload(&p);
+        let asked = Instant::now();
+        let mut first = None;
+        let mut samples = 0;
+        synthesize(
+            "Bom dia, senhor. Seus sistemas estão prontos.",
+            &p,
+            || true,
+            |pcm| {
+                first.get_or_insert(asked.elapsed());
+                samples += pcm.len();
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(pid(), original);
+        eprintln!(
+            "timbre={} dispatch={dispatch:?} loading={loaded:?} first={:?} duration_ms={}",
+            p.timbre,
+            first.unwrap(),
+            samples / 24
+        );
+        assert!((24000..240000).contains(&samples));
+        release();
+        assert_eq!(load_state(), LoadState::Idle);
+        assert!(control().worker.is_none());
+    }
+
+    #[test]
     fn cuts_keep_text_in_order_across_long_and_unpunctuated_inputs() {
         for input in [
             "Olá! Um, dois. O céu está azul. ".repeat(35),
@@ -447,7 +636,7 @@ mod tests {
         )
         .unwrap();
         assert!(delivered > 24000);
-        assert!(VOICE.lock().unwrap().is_none());
+        assert!(control().worker.is_none());
     }
 
     #[test]
